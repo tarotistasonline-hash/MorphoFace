@@ -45,6 +45,7 @@ import { generateFallbackReport } from "./utils/reportGenerator";
 import GuestbookComments from "./components/GuestbookComments";
 import { trackMixpanelEvent, useMixpanel } from "./components/MixpanelManager";
 import { demoProfiles } from "./data/demoProfiles";
+import heroMorphoImg from "./assets/images/hero_morpho_face_1795693465689.jpg";
 
 const resizeImageData = (base64Str: string, maxDim: number): Promise<string> => {
   return new Promise((resolve) => {
@@ -1605,7 +1606,7 @@ export default function App() {
             <div className="relative rounded-2xl overflow-hidden border-2 border-teal-400/70 shadow-[0_0_32px_-4px_rgba(45,212,191,0.38)] bg-[#060913] aspect-[4/3] group">
               {!heroImgError ? (
                 <img
-                  src="/src/assets/images/hero_morpho_face_1795693465689.jpg"
+                  src={heroMorphoImg}
                   alt="Mapa geométrico facial Morphoface"
                   referrerPolicy="no-referrer"
                   onError={() => setHeroImgError(true)}

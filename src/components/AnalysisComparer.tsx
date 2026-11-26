@@ -22,6 +22,7 @@ import {
   Award
 } from "lucide-react";
 import { Profile, MorphoReport } from "../types";
+import elenaFallbackImg from "../assets/images/archetype_elena_1795693466021.jpg";
 
 const comparerTranslations = {
   es: {
@@ -158,7 +159,7 @@ export default function AnalysisComparer({ language, scans, customReport }: Anal
       const matchedScan = scans.find(s => s.report.faceShape === customReport.faceShape && s.report.overallType === customReport.overallType);
       return {
         name: t.currentScan,
-        img: matchedScan ? matchedScan.img : "/src/assets/images/archetype_elena_1795693466021.jpg",
+        img: matchedScan ? matchedScan.img : elenaFallbackImg,
         report: customReport
       };
     }
@@ -173,7 +174,7 @@ export default function AnalysisComparer({ language, scans, customReport }: Anal
     return null;
   };
 
-  const subjectA = getSubjectDetails(selectedAId) || (customReport ? { name: t.currentScan, img: scans[0]?.img || "/src/assets/images/archetype_elena_1795693466021.jpg", report: customReport } : (scans[0] ? { name: scans[0].name, img: scans[0].img, report: scans[0].report } : null));
+  const subjectA = getSubjectDetails(selectedAId) || (customReport ? { name: t.currentScan, img: scans[0]?.img || elenaFallbackImg, report: customReport } : (scans[0] ? { name: scans[0].name, img: scans[0].img, report: scans[0].report } : null));
   const subjectB = getSubjectDetails(selectedBId) || (scans[0] ? { name: scans[0].name, img: scans[0].img, report: scans[0].report } : (scans[1] ? { name: scans[1].name, img: scans[1].img, report: scans[1].report } : null));
 
   if (!subjectA || !subjectB) {
