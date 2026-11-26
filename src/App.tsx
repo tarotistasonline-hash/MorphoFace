@@ -43,8 +43,8 @@ import { playHotspotTone, startScanningSound, stopScanningSound, playAgingSlider
 import AnalysisComparer, { ScanOption } from "./components/AnalysisComparer";
 import { generateFallbackReport } from "./utils/reportGenerator";
 import GuestbookComments from "./components/GuestbookComments";
-import AdSenseConfigPanel, { AdSenseBanner, useAdSense } from "./components/AdSenseManager";
-import MixpanelConfigPanel, { trackMixpanelEvent, useMixpanel } from "./components/MixpanelManager";
+import { trackMixpanelEvent, useMixpanel } from "./components/MixpanelManager";
+import { demoProfiles } from "./data/demoProfiles";
 
 const resizeImageData = (base64Str: string, maxDim: number): Promise<string> => {
   return new Promise((resolve) => {
@@ -545,9 +545,6 @@ const exportReportAsPng = (
 export default function App() {
   const { language, setLanguage, t } = useLanguage();
 
-  // Initialize Google AdSense automatic monetization script if Publisher ID is configured
-  useAdSense();
-
   // Initialize Mixpanel tracking
   useMixpanel();
 
@@ -573,24 +570,11 @@ export default function App() {
   const [scansList, setScansList] = useState<ScanOption[]>([]);
   const [showConfirmClear, setShowConfirmClear] = useState(false);
 
-  // Blinking Visitor Counter State
-  const [visitorCount, setVisitorCount] = useState<number>(() => {
-    const baseVal = 124350;
-    if (typeof window !== "undefined") {
-      try {
-        const stored = sessionStorage.getItem("morphoface-visitor-count-v1");
-        if (stored) {
-          return parseInt(stored, 10);
-        }
-        // Generate a slightly variation per timestamp so it looks dynamic
-        const offset = Math.floor((Date.now() % 86400000) / 10000);
-        const finalBase = baseVal + offset;
-        sessionStorage.setItem("morphoface-visitor-count-v1", String(finalBase));
-        return finalBase;
-      } catch (_) {}
-    }
-    return baseVal;
-  });
+  // Real Visitor Counter State (persisted on server, excluding creator)
+  const [visitorCount, setVisitorCount] = useState<number>(0);
+  const [creatorVisitsCount, setCreatorVisitsCount] = useState<number>(0);
+  const [isVisitorPopoverOpen, setIsVisitorPopoverOpen] = useState(false);
+  const hasRecordedVisitRef = useRef(false);
 
   // Share States
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
@@ -602,18 +586,134 @@ export default function App() {
   const [shortId, setShortId] = useState<string | null>(null);
   const [isShortening, setIsShortening] = useState(false);
   const [shareLinkType, setShareLinkType] = useState<"branded" | "sandbox">("branded");
+  const [sharesCount, setSharesCount] = useState<number>(0);
+  const [isCreator, setIsCreator] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const creatorParam = params.get("creator");
+        if (creatorParam === "1" || creatorParam === "true") {
+          localStorage.setItem("morphoface_is_creator", "true");
+          return true;
+        }
+        if (creatorParam === "0" || creatorParam === "false") {
+          localStorage.setItem("morphoface_is_creator", "false");
+          return false;
+        }
+        const saved = localStorage.getItem("morphoface_is_creator");
+        if (saved !== null) {
+          return saved === "true";
+        }
+        const host = window.location.hostname || "";
+        if (host === "localhost" || host === "127.0.0.1" || host.startsWith("ais-dev-")) {
+          return true;
+        }
+      } catch (_) {}
+    }
+    return false;
+  });
+  const [creatorActionsCount, setCreatorActionsCount] = useState<number>(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+
+    const loadShares = async (attempt = 0) => {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      try {
+        const res = await fetch("/api/shares", { signal: controller.signal });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!active) return;
+        if (data && typeof data.count === "number") {
+          setSharesCount(data.count);
+        }
+        if (data && typeof data.creatorActionsCount === "number") {
+          setCreatorActionsCount(data.creatorActionsCount);
+        }
+      } catch (err: any) {
+        if (!active || err?.name === "AbortError") return;
+        if (attempt < 1) {
+          setTimeout(() => {
+            if (active) void loadShares(attempt + 1);
+          }, 1500);
+        }
+      }
+    };
+
+    void loadShares();
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, []);
+
+  const toggleCreatorMode = () => {
+    setIsCreator((prev) => {
+      const next = !prev;
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem("morphoface_is_creator", next ? "true" : "false");
+          if (next) {
+            const sessionId = sessionStorage.getItem("morphoface-visit-session-id");
+            if (sessionId) {
+              fetch("/api/visits/exclude-session", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ sessionId })
+              })
+                .then((res) => res.json())
+                .then((data) => {
+                  if (data && data.success) {
+                    if (typeof data.count === "number") setVisitorCount(data.count);
+                    if (typeof data.creatorVisitsCount === "number") setCreatorVisitsCount(data.creatorVisitsCount);
+                  }
+                })
+                .catch(() => {});
+            }
+          }
+        } catch (_) {}
+      }
+      return next;
+    });
+  };
+
+  const incrementSharesCount = () => {
+    fetch("/api/shares/increment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ isCreator })
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data && data.success) {
+          if (typeof data.count === "number") {
+            setSharesCount(data.count);
+          }
+          if (typeof data.creatorActionsCount === "number") {
+            setCreatorActionsCount(data.creatorActionsCount);
+          }
+        }
+      })
+      .catch((err) => {
+        console.error("Failed to increment shares on server:", err);
+        setSharesCount((prev) => prev + 1);
+      });
+  };
   const [isCompareMode, setIsCompareMode] = useState(false);
   const [showMirrorGuide, setShowMirrorGuide] = useState(false);
   const [showForecast, setShowForecast] = useState(false);
   const [isFlipped, setIsFlipped] = useState(false);
   const [isMusicPlaying, setIsMusicPlaying] = useState(isAmbientMusicPlaying());
   const [isFaceViewerHovered, setIsFaceViewerHovered] = useState(false);
+  const [heroImgError, setHeroImgError] = useState(false);
 
   const [customReport, setCustomReport] = useState<MorphoReport | null>(null);
   const [isFallbackActive, setIsFallbackActive] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [errorLog, setErrorLog] = useState<string | null>(null);
   const [imageSrc, setImageSrc] = useState<string | null>(null);
+  const [introActiveZone, setIntroActiveZone] = useState<"superior" | "media" | "inferior">("superior");
 
   // Load first item from history if we have one and nothing active on mount
   useEffect(() => {
@@ -623,20 +723,91 @@ export default function App() {
     }
   }, [scansList]);
 
-  // Make visitor counter tick up in real-time
+  // Record real visit once per session (excluding creator) and poll real count
   useEffect(() => {
-    const interval = setInterval(() => {
-      setVisitorCount((prev) => {
-        const next = prev + (Math.random() > 0.45 ? 1 : 0);
-        if (typeof window !== "undefined") {
-          try {
-            sessionStorage.setItem("morphoface-visitor-count-v1", String(next));
-          } catch (_) {}
+    if (typeof window === "undefined") return;
+
+    const controller = new AbortController();
+    let active = true;
+
+    try {
+      sessionStorage.removeItem("morphoface-visitor-count-v1");
+    } catch (_) {}
+
+    const fetchRealVisits = async (attempt = 0) => {
+      if (!active) return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      try {
+        const res = await fetch("/api/visits", { signal: controller.signal });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!active) return;
+        if (data && data.success) {
+          if (typeof data.count === "number") setVisitorCount(data.count);
+          if (typeof data.creatorVisitsCount === "number") setCreatorVisitsCount(data.creatorVisitsCount);
         }
-        return next;
-      });
-    }, 4000);
-    return () => clearInterval(interval);
+      } catch (err: any) {
+        if (!active || err?.name === "AbortError") return;
+        if (attempt < 1) {
+          setTimeout(() => {
+            if (active) void fetchRealVisits(attempt + 1);
+          }, 1500);
+        }
+      }
+    };
+
+    if (!hasRecordedVisitRef.current) {
+      hasRecordedVisitRef.current = true;
+      let sessionId = "";
+      let alreadyRecorded = false;
+      try {
+        sessionId = sessionStorage.getItem("morphoface-visit-session-id") || "";
+        if (!sessionId) {
+          sessionId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+          sessionStorage.setItem("morphoface-visit-session-id", sessionId);
+        }
+        alreadyRecorded = sessionStorage.getItem("morphoface-visit-recorded") === "1";
+      } catch (_) {
+        sessionId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      }
+
+      if (!alreadyRecorded) {
+        fetch("/api/visits/record", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ isCreator, sessionId }),
+          signal: controller.signal
+        })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data) => {
+            if (!active || !data) return;
+            if (data.success) {
+              if (typeof data.count === "number") setVisitorCount(data.count);
+              if (typeof data.creatorVisitsCount === "number") setCreatorVisitsCount(data.creatorVisitsCount);
+              try {
+                sessionStorage.setItem("morphoface-visit-recorded", "1");
+              } catch (_) {}
+            }
+          })
+          .catch((err: any) => {
+            if (!active || err?.name === "AbortError") return;
+            void fetchRealVisits(0);
+          });
+      } else {
+        void fetchRealVisits(0);
+      }
+    }
+
+    const interval = setInterval(() => {
+      void fetchRealVisits(0);
+    }, 30000);
+
+    return () => {
+      active = false;
+      controller.abort();
+      clearInterval(interval);
+    };
   }, []);
 
   // Clear any persistent history on startup to satisfy "No guardar historial"
@@ -943,6 +1114,7 @@ export default function App() {
 
   const handleCopyLink = () => {
     trackMixpanelEvent("Share Link Copied", { type: shareLinkType, subjectName: shareSubjectName });
+    incrementSharesCount();
     const baseUrl = typeof window !== "undefined" ? window.location.origin + window.location.pathname : "";
     let link = baseUrl;
     
@@ -983,6 +1155,7 @@ export default function App() {
       faceShape: activeReport.faceShape,
       temperament: activeReport.temperament
     });
+    incrementSharesCount();
     setIsGeneratingPdf(true);
     const subjectName = shareSubjectName || localShare.defaultSubject;
     
@@ -1004,9 +1177,71 @@ export default function App() {
       faceShape: activeReport.faceShape,
       temperament: activeReport.temperament
     });
+    incrementSharesCount();
     const subjectName = shareSubjectName || localShare.defaultSubject;
     const currentSymmetryScore = symmetryData?.overallSymmetry ?? 85;
     exportReportAsPng(activeReport, imageSrc, subjectName, currentSymmetryScore, language);
+  };
+
+  const getShareUrl = () => {
+    const baseUrl = typeof window !== "undefined" ? window.location.origin + window.location.pathname : "";
+    if (customReport) {
+      if (shortId) {
+        if (shareLinkType === "branded") {
+          return `https://morphoface.ai/scan/${shortId}`;
+        } else {
+          return `${window.location.origin}/scan/${shortId}`;
+        }
+      } else {
+        const payload = {
+          ...customReport,
+          subjectName: shareSubjectName || localShare.defaultSubject
+        };
+        try {
+          const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+          return `${baseUrl}?sharedReport=${encoded}`;
+        } catch (err) {
+          return baseUrl;
+        }
+      }
+    }
+    return baseUrl;
+  };
+
+  const handleSocialShare = (platform: "linkedin" | "twitter" | "facebook") => {
+    const shareUrl = getShareUrl();
+    const subject = shareSubjectName || localShare.defaultSubject;
+    const temperament = activeReport?.temperament || (language === "en" ? "Harmonious" : "Armónico");
+    
+    let shareText = "";
+    if (language === "es") {
+      shareText = `Descubre el temperamento de la estructura facial de ${subject}. Temperamento: ${temperament}. Análisis con MorphoFace AI:`;
+    } else if (language === "fr") {
+      shareText = `Découvrez le tempérament de la structure faciale de ${subject}. Tempérament: ${temperament}. Analyse avec MorphoFace AI:`;
+    } else {
+      shareText = `Discover the temperament of ${subject}'s facial structure. Temperament: ${temperament}. MorphoFace AI Analysis:`;
+    }
+
+    let targetUrl = "";
+    if (platform === "twitter") {
+      targetUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(shareText)}&url=${encodeURIComponent(shareUrl)}`;
+    } else if (platform === "linkedin") {
+      targetUrl = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(shareUrl)}`;
+    } else if (platform === "facebook") {
+      targetUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}`;
+    }
+
+    trackMixpanelEvent("Social Share Clicked", {
+      platform,
+      subjectName: subject,
+      url: shareUrl
+    });
+
+    incrementSharesCount();
+
+    if (typeof window !== "undefined") {
+      window.open(targetUrl, "_blank", "noopener,noreferrer,width=600,height=520");
+    }
   };
 
   const translateLandmarkLabel = (label: string): string => {
@@ -1144,59 +1379,63 @@ export default function App() {
 
   const getZoneColorClass = (zoneName: string) => {
     switch (zoneName) {
-      case "intellectual": return "text-purple-400 bg-purple-500/10 border-purple-500/20";
-      case "emotional": return "text-rose-400 bg-rose-500/10 border-rose-500/20";
-      case "instinctive": return "text-amber-400 bg-amber-500/10 border-amber-500/20";
-      default: return "text-stone-400 bg-stone-500/10 border-stone-500/20";
+      case "intellectual": return "text-sky-300 bg-sky-500/10 border-sky-400/25";
+      case "emotional": return "text-rose-300 bg-rose-500/10 border-rose-400/25";
+      case "instinctive": return "text-amber-300 bg-amber-400/10 border-amber-400/25";
+      default: return "text-sky-100/90 bg-slate-500/10 border-slate-500/20";
     }
   };
 
   return (
-    <div className="min-h-screen bg-stone-950 text-stone-100 flex flex-col selection:bg-amber-500 selection:text-stone-950" id="main-app-root">
+    <div className="min-h-screen bg-[#070B14] text-white flex flex-col selection:bg-[#22D3EE] selection:text-[#070B14] relative overflow-x-hidden" id="main-app-root">
       
-      {/* Decorative Gradients */}
-      <div className="absolute top-0 left-1/4 w-96 h-96 bg-amber-500/5 rounded-full blur-[120px] pointer-events-none" id="bg-glow-1" />
-      <div className="absolute top-[40%] right-1/4 w-[400px] h-[400px] bg-purple-500/5 rounded-full blur-[150px] pointer-events-none" id="bg-glow-2" />
+      {/* Atmospheric Aurora Glows */}
+      <div className="absolute top-0 left-[10%] w-[26rem] h-[26rem] bg-[#22D3EE]/[0.10] rounded-full blur-[130px] pointer-events-none" id="bg-glow-1" />
+      <div className="absolute top-[28%] right-[8%] w-[24rem] h-[24rem] bg-rose-500/[0.08] rounded-full blur-[140px] pointer-events-none" id="bg-glow-2" />
 
-      {/* Modern Header navbar */}
-      <header className="border-b border-stone-900 bg-stone-950/80 backdrop-blur-md sticky top-0 z-30" id="header-navbar">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+      {/* Compact Single-Row Responsive Top Bar */}
+      <header className="border-b-2 border-cyan-400/60 bg-[#070B14]/90 backdrop-blur-xl sticky top-0 z-30 shadow-[0_4px_24px_-8px_rgba(34,211,238,0.28)]" id="header-navbar">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-6">
           
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-amber-500 to-yellow-300 flex items-center justify-center shadow-[0_0_20px_rgba(245,158,11,0.2)]">
-              <Sparkles className="w-5 h-5 text-stone-950 animate-pulse" id="header-sparkles-icon" />
+          {/* Brand Zone: Always 100% visible on mobile without wrapping or clipping */}
+          <a
+            href="#main-app-root"
+            onClick={(e) => {
+              e.preventDefault();
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+            className="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0"
+          >
+            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-cyan-400 via-teal-400 to-rose-400 flex items-center justify-center shadow-[0_4px_20px_rgba(34,211,238,0.3)] ring-1 ring-white/25 shrink-0">
+              <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 text-[#070B14]" id="header-sparkles-icon" />
             </div>
-            <div>
-              <h1 className="text-xl font-black tracking-tight font-sans text-stone-50 bg-gradient-to-r from-stone-50 via-amber-200 to-stone-50 bg-clip-text text-transparent" id="app-brand-name">
-                MORPHOFACE
-              </h1>
-              <p className="text-[10px] text-stone-400 font-mono tracking-widest uppercase" id="app-brand-tagline">
-                {t("app_tagline")}
-              </p>
-            </div>
-          </div>
+            <span className="text-lg sm:text-2xl font-extrabold tracking-tight font-serif bg-gradient-to-r from-cyan-300 via-white to-rose-300 bg-clip-text text-transparent whitespace-nowrap inline-block pr-1" id="app-brand-name">
+              Morphoface
+            </span>
+          </a>
 
-          <div className="flex items-center gap-2">
+          {/* Navigation & Action Controls */}
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <button
               onClick={() => setSimulatorMode(!simulatorMode)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-mono transition-all duration-300 ${
+              className={`hidden lg:flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-mono transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer ${
                 simulatorMode 
-                  ? "bg-amber-500/10 border-amber-500/30 text-amber-300"
-                  : "bg-stone-900 border-stone-800 text-stone-400 hover:text-stone-200 hover:border-stone-700"
+                  ? "bg-[#22D3EE]/15 border-cyan-300 text-[#67E8F9]"
+                  : "bg-slate-900/75 border-cyan-400/40 text-sky-100/90 hover:text-white hover:border-cyan-300"
               }`}
               id="simulator-btn-toggle"
               title="Toggle Sandbox Simulator"
             >
-              <Settings className="w-3.5 h-3.5 animate-spin-slow" />
+              <Settings className="w-3.5 h-3.5" />
               <span>{simulatorMode ? t("sim_mode") : t("sim_zones")}</span>
             </button>
 
             <button
               onClick={() => setIsCompareMode(!isCompareMode)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-mono transition-all duration-300 ${
+              className={`hidden lg:flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-mono transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer ${
                 isCompareMode 
-                  ? "bg-amber-500/10 border-amber-500/30 text-amber-300"
-                  : "bg-stone-900 border-stone-800 text-stone-400 hover:text-stone-200 hover:border-stone-700"
+                  ? "bg-teal-500/15 border-teal-300 text-teal-300"
+                  : "bg-slate-900/75 border-teal-400/40 text-sky-100/90 hover:text-white hover:border-teal-300"
               }`}
               id="compare-btn-toggle"
               title="Toggle Geometrical Comparer"
@@ -1204,20 +1443,22 @@ export default function App() {
               <GitCompare className="w-3.5 h-3.5" />
               <span>{language === "fr" ? "Comparer" : language === "en" ? "Compare" : "Comparar"}</span>
             </button>
-            <span className="h-6 w-px bg-stone-800 animate-pulse" />
+
+            <span className="h-5 w-px bg-cyan-400/30 hidden lg:inline-block" />
+
             <div className="relative group" id="locale-dropdown-wrapper">
               <select
                 value={language}
                 onChange={(e) => setLanguage(e.target.value as "es" | "en" | "fr")}
-                className="flex items-center gap-1.5 bg-stone-900 border border-stone-800 hover:border-stone-700 hover:text-amber-400 px-3 py-1.5 rounded-lg text-xs font-mono text-stone-300 font-bold focus:outline-none focus:ring-1 focus:ring-amber-500 cursor-pointer transition-all appearance-none pr-8 select-none"
+                className="flex items-center bg-slate-900/80 border border-cyan-400/45 hover:border-cyan-300 hover:text-[#67E8F9] px-2 sm:px-3 py-1.5 min-h-[36px] rounded-lg text-[11px] sm:text-xs font-mono text-sky-50 font-medium focus:outline-none focus:ring-1 focus:ring-[#22D3EE] cursor-pointer transition-all appearance-none pr-6 sm:pr-8 select-none"
                 id="locale-selector"
                 title="Select Language"
               >
-                <option value="es" className="bg-stone-950 text-stone-200">🇪🇸 Español</option>
-                <option value="en" className="bg-stone-950 text-stone-200">🇺🇸 English</option>
-                <option value="fr" className="bg-stone-950 text-stone-200">🇫🇷 Français</option>
+                <option value="es" className="bg-[#0B1120] text-white">🇪🇸 ES</option>
+                <option value="en" className="bg-[#0B1120] text-white">🇺🇸 EN</option>
+                <option value="fr" className="bg-[#0B1120] text-white">🇫🇷 FR</option>
               </select>
-              <div className="absolute inset-y-0 right-2.5 flex items-center pointer-events-none text-stone-400 group-hover:text-amber-400 transition-colors">
+              <div className="absolute inset-y-0 right-1.5 sm:right-2.5 flex items-center pointer-events-none text-cyan-300">
                 <Languages className="w-3.5 h-3.5" />
               </div>
             </div>
@@ -1228,45 +1469,38 @@ export default function App() {
                 const playing = toggleAmbientMusic();
                 setIsMusicPlaying(playing);
               }}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-mono transition-all duration-300 ${
+              className={`flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[36px] min-w-[36px] rounded-lg border text-xs font-mono transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer ${
                 isMusicPlaying
-                  ? "bg-amber-500/15 border-amber-400/50 text-amber-300 shadow-[0_0_15px_rgba(245,158,11,0.15)] font-bold"
-                  : "bg-stone-900 border-stone-800 text-stone-400 hover:text-stone-200 hover:border-stone-700"
+                  ? "bg-[#22D3EE]/15 border-cyan-300 text-[#67E8F9] font-semibold"
+                  : "bg-slate-900/80 border-sky-400/40 text-sky-100/90 hover:text-white hover:border-cyan-300"
               }`}
               id="soundtrack-toggle"
-              title={language === "fr" ? "Musique douce de fond (ON/OFF)" : language === "en" ? "Soft background music (ON/OFF)" : "Música de fondo relajante (Activar/Desactivar)"}
+              title={language === "fr" ? "Musique douce de fond (ON/OFF)" : language === "en" ? "Soft background music (ON/OFF)" : "Música ambiental (Activar/Desactivar)"}
             >
               {isMusicPlaying ? (
                 <>
-                  <Volume2 className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
-                  <span className="flex items-center gap-1.5">
-                    {language === "fr" ? "Musique" : language === "en" ? "Ambient" : "Música"}
-                    <span className="flex gap-[1.5px] items-end h-2 w-2.5 overflow-hidden">
-                      <span className="w-[1.5px] h-full bg-amber-400 animate-[bounce_0.8s_infinite] origin-bottom" style={{ animationDelay: '0.1s' }} />
-                      <span className="w-[1.5px] h-3/4 bg-amber-400 animate-[bounce_0.6s_infinite] origin-bottom" style={{ animationDelay: '0.3s' }} />
-                      <span className="w-[1.5px] h-2/4 bg-amber-400 animate-[bounce_0.9s_infinite] origin-bottom" style={{ animationDelay: '0s' }} />
-                    </span>
-                  </span>
+                  <Volume2 className="w-3.5 h-3.5 text-[#22D3EE]" />
+                  <span className="hidden sm:inline">{language === "fr" ? "Musique" : language === "en" ? "Ambient" : "Música"}</span>
                 </>
               ) : (
                 <>
-                  <VolumeX className="w-3.5 h-3.5 text-stone-500" />
-                  <span>{language === "fr" ? "Silencieux" : language === "en" ? "Silent" : "Silencio"}</span>
+                  <VolumeX className="w-3.5 h-3.5 text-sky-200/85" />
+                  <span className="hidden sm:inline">{language === "fr" ? "Silencieux" : language === "en" ? "Silent" : "Silencio"}</span>
                 </>
               )}
             </button>
 
-            {/* Elegant Support / Donation Button */}
+            {/* Support / Donation Button */}
             <a
               href="https://mpago.la/1LHyBwV"
               target="_blank"
               referrerPolicy="no-referrer"
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-mono transition-all duration-300 bg-red-500/10 border-red-500/20 text-red-400 hover:text-red-300 hover:border-red-500/50 shadow-[0_0_12px_rgba(239,68,68,0.1)] hover:shadow-[0_0_18px_rgba(239,68,68,0.25)] cursor-pointer"
+              className="flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[36px] min-w-[36px] rounded-lg border text-xs font-mono transition-all duration-200 bg-rose-500/15 border-rose-400/55 text-rose-200 hover:text-white hover:border-rose-300 hover:bg-rose-500/25 cursor-pointer whitespace-nowrap shrink-0"
               id="support-site-btn"
               title={language === "fr" ? "Soutenir le site" : language === "en" ? "Support the site" : "Apoyar el mantenimiento del sitio"}
             >
-              <Heart className="w-3.5 h-3.5 text-red-400 fill-red-400/20 animate-pulse" />
-              <span className="font-bold">{language === "fr" ? "Soutenir" : language === "en" ? "Support" : "Colaboración voluntaria"}</span>
+              <Heart className="w-3.5 h-3.5 text-rose-400 fill-rose-400/35 shrink-0" />
+              <span className="hidden sm:inline font-semibold">{language === "fr" ? "Soutenir" : language === "en" ? "Support" : "Apoyar"}</span>
             </a>
           </div>
 
@@ -1274,69 +1508,172 @@ export default function App() {
       </header>
 
       {/* Main Content Body */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8" id="primary-layout">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-6 sm:space-y-8" id="primary-layout">
         
-        {/* Welcome Pitch Board */}
-        <div className="bg-gradient-to-r from-stone-900/60 to-stone-950 border border-stone-900 rounded-3xl p-6 sm:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative overflow-hidden shadow-xl" id="pitch-banner">
-          <div className="absolute right-0 top-0 w-64 h-64 bg-amber-500/5 rounded-full blur-3xl pointer-events-none" />
+        {/* Creative Visual Hero Showcase */}
+        <section className="bg-gradient-to-br from-[#0F172A]/95 via-[#0D1326]/95 to-[#070B14] border-2 border-cyan-400/65 rounded-3xl p-5 sm:p-8 lg:p-10 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center relative overflow-hidden shadow-[0_0_40px_-8px_rgba(34,211,238,0.32)]" id="pitch-banner">
+          <div className="absolute -left-16 -top-16 w-72 h-72 bg-cyan-400/[0.12] rounded-full blur-3xl pointer-events-none" />
+          <div className="absolute right-0 bottom-0 w-80 h-80 bg-rose-500/[0.10] rounded-full blur-3xl pointer-events-none" />
           
-          <div className="space-y-2.5 max-w-2xl">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300 font-mono">
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping" />
-              <span>Louis Corman Model v2.4</span>
+          <div className="lg:col-span-7 space-y-4 relative z-10">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono font-semibold text-cyan-300 tracking-wide">
+              <span>{language === "es" ? "Biometría Creativa" : language === "fr" ? "Biométrie Créative" : "Creative Biometrics"}</span>
+              <span aria-hidden="true" className="text-rose-400">·</span>
+              <span className="text-rose-300">{language === "es" ? "Morfopsicología Viva" : language === "fr" ? "Morphopsychologie Vive" : "Live Morphopsychology"}</span>
             </div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-stone-100" id="pitch-heading">
-              {t("pitch_title")}
-            </h2>
-            <p className="text-xs sm:text-sm text-stone-300 leading-relaxed" id="pitch-desc">
+
+            <h1 className="text-3xl sm:text-5xl font-serif font-extrabold tracking-tight leading-[1.06] text-white" id="pitch-heading">
+              {language === "es" ? (
+                <>
+                  Tu rostro guarda{" "}
+                  <span className="bg-gradient-to-r from-cyan-300 via-teal-200 to-rose-300 bg-clip-text text-transparent">
+                    un mapa fascinante
+                  </span>
+                </>
+              ) : language === "fr" ? (
+                <>
+                  Votre visage révèle{" "}
+                  <span className="bg-gradient-to-r from-cyan-300 via-teal-200 to-rose-300 bg-clip-text text-transparent">
+                    une carte fascinante
+                  </span>
+                </>
+              ) : (
+                <>
+                  Your face holds{" "}
+                  <span className="bg-gradient-to-r from-cyan-300 via-teal-200 to-rose-300 bg-clip-text text-transparent">
+                    a fascinating map
+                  </span>
+                </>
+              )}
+            </h1>
+
+            <p className="text-sm sm:text-base text-sky-100/90 leading-relaxed max-w-xl" id="pitch-desc">
               {t("pitch_desc")}
             </p>
+
+            <div className="flex flex-wrap gap-3 pt-1" id="pitch-action-pills">
+              <button
+                onClick={() => {
+                  setIsCameraActive(true);
+                  setCustomReport(null);
+                  setSelectedLandmark(null);
+                }}
+                className="flex-1 sm:flex-none min-h-[44px] flex items-center justify-center gap-2 bg-gradient-to-r from-cyan-400 via-teal-400 to-emerald-400 text-[#070B14] font-bold px-6 py-3 rounded-xl hover:brightness-105 active:scale-[0.98] transition-all duration-200 text-xs sm:text-sm tracking-wide cursor-pointer shadow-[0_8px_24px_-4px_rgba(34,211,238,0.45)] whitespace-nowrap"
+                id="start-camera-trigger"
+              >
+                <Camera className="w-4 h-4" />
+                <span>{t("start_camera")}</span>
+              </button>
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                className="flex-1 sm:flex-none min-h-[44px] flex items-center justify-center gap-2 bg-[#0B1120]/90 hover:bg-rose-500/15 border-2 border-rose-400/70 hover:border-rose-300 text-white font-semibold px-6 py-3 rounded-xl text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap"
+                id="upload-file-trigger"
+              >
+                <Upload className="w-4 h-4 text-rose-300" />
+                <span>{t("upload_photo")}</span>
+              </button>
+              <button
+                onClick={() => {
+                  const first = demoProfiles[language]?.[0];
+                  if (first) {
+                    setCustomReport(first.mockResult);
+                    setImageSrc(first.imagePlaceholder);
+                    setSelectedLandmark(null);
+                    setErrorLog(null);
+                    document.getElementById("interactive-workspace-row")?.scrollIntoView({ behavior: "smooth" });
+                  }
+                }}
+                className="w-full sm:w-auto min-h-[44px] flex items-center justify-center gap-2 bg-[#0B1120]/80 hover:bg-amber-400/15 border-2 border-amber-400/65 hover:border-amber-300 text-amber-200 hover:text-white font-semibold px-5 py-3 rounded-xl text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap"
+                id="quick-demo-trigger"
+              >
+                <Sparkles className="w-4 h-4 text-amber-300" />
+                <span>{language === "es" ? "Ver Demo en Vivo" : language === "fr" ? "Démo en Direct" : "Try Live Demo"}</span>
+              </button>
+              <input
+                type="file"
+                ref={fileInputRef}
+                onChange={handleFileUpload}
+                accept="image/*"
+                className="hidden"
+                id="hidden-file-input"
+              />
+            </div>
           </div>
 
-          <div className="flex flex-wrap gap-2 shrink-0 w-full md:w-auto" id="pitch-action-pills">
-            <button
-              onClick={() => {
-                setIsCameraActive(true);
-                setCustomReport(null);
-                setSelectedLandmark(null);
-              }}
-              className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-gradient-to-r from-amber-500 to-yellow-400 text-stone-950 font-bold px-5 py-2.5 rounded-xl hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 text-xs tracking-wide cursor-pointer"
-              id="start-camera-trigger"
-            >
-              <Camera className="w-4 h-4 fill-stone-950" />
-              {t("start_camera")}
-            </button>
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-stone-900 hover:bg-stone-850 border border-stone-800 text-stone-300 font-bold px-5 py-2.5 rounded-xl text-xs transition-colors cursor-pointer"
-              id="upload-file-trigger"
-            >
-              <Upload className="w-4 h-4" />
-              {t("upload_photo")}
-            </button>
-            <input
-              type="file"
-              ref={fileInputRef}
-              onChange={handleFileUpload}
-              accept="image/*"
-              className="hidden"
-              id="hidden-file-input"
-            />
+          {/* Right Hero Visual Stage */}
+          <div className="lg:col-span-5 relative z-10">
+            <div className="relative rounded-2xl overflow-hidden border-2 border-teal-400/70 shadow-[0_0_32px_-4px_rgba(45,212,191,0.38)] bg-[#060913] aspect-[4/3] group">
+              {!heroImgError ? (
+                <img
+                  src="/src/assets/images/hero_morpho_face_1795693465689.jpg"
+                  alt="Mapa geométrico facial Morphoface"
+                  referrerPolicy="no-referrer"
+                  onError={() => setHeroImgError(true)}
+                  className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+                />
+              ) : (
+                <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-gradient-to-br from-cyan-950/80 via-slate-900 to-rose-950/60 p-6 text-center">
+                  <Compass className="w-12 h-12 text-cyan-300" />
+                  <span className="font-serif font-bold text-lg text-white">Morphoface</span>
+                </div>
+              )}
+              <div className="absolute inset-0 bg-gradient-to-t from-[#050811]/90 via-[#050811]/25 to-transparent pointer-events-none" />
+              <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none">
+                <div className="space-y-0.5">
+                  <p className="text-[11px] font-mono text-cyan-300 font-semibold">
+                    {language === "es" ? "Lectura en 3 dimensiones" : language === "fr" ? "Lecture en 3 dimensions" : "3-Zone Biometric Map"}
+                  </p>
+                  <p className="text-xs font-medium text-white/95">
+                    {language === "es" ? "Intelecto · Emoción · Impulso vital" : language === "fr" ? "Intellect · Émotion · Élan vital" : "Intellect · Emotion · Vital drive"}
+                  </p>
+                </div>
+                <span className="w-9 h-9 rounded-xl bg-cyan-400/20 border border-cyan-300/60 flex items-center justify-center shrink-0">
+                  <Eye className="w-4 h-4 text-cyan-200" />
+                </span>
+              </div>
+            </div>
           </div>
+        </section>
+
+        {/* Mobile/Tablet Interactive Lab Tools Strip (kept out of sticky top bar so Morphoface never clips) */}
+        <div className="flex lg:hidden items-center gap-2.5 overflow-x-auto pb-1" id="mobile-lab-tools-bar">
+          <button
+            onClick={() => setSimulatorMode(!simulatorMode)}
+            className={`flex-1 min-h-[42px] flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl border-2 text-xs font-mono font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+              simulatorMode 
+                ? "bg-[#22D3EE]/20 border-cyan-300 text-[#67E8F9]"
+                : "bg-[#0B1120]/90 border-emerald-400/55 text-emerald-200 hover:border-emerald-300"
+            }`}
+          >
+            <Settings className="w-3.5 h-3.5 shrink-0" />
+            <span>{simulatorMode ? t("sim_mode") : t("sim_zones")}</span>
+          </button>
+
+          <button
+            onClick={() => setIsCompareMode(!isCompareMode)}
+            className={`flex-1 min-h-[42px] flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl border-2 text-xs font-mono font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+              isCompareMode 
+                ? "bg-teal-500/20 border-teal-300 text-teal-200"
+                : "bg-[#0B1120]/90 border-teal-400/55 text-teal-200 hover:border-teal-300"
+            }`}
+          >
+            <GitCompare className="w-3.5 h-3.5 shrink-0" />
+            <span>{language === "fr" ? "Comparer" : language === "en" ? "Compare 1v1" : "Comparar 1 vs 1"}</span>
+          </button>
         </div>
 
         {/* Error notification bar if API fails */}
         {errorLog && (
-          <div className="bg-amber-955/20 border border-amber-900/40 p-4 rounded-xl flex items-start gap-3 text-stone-200 text-xs sm:text-sm" id="error-notification-banner">
-            <AlertCircle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+          <div className="bg-amber-950/30 border-2 border-amber-400/65 p-4 rounded-xl flex items-start gap-3 text-sky-50 text-xs sm:text-sm shadow-[0_0_24px_-8px_rgba(251,191,36,0.3)]" id="error-notification-banner">
+            <AlertCircle className="w-5 h-5 text-[#22D3EE] shrink-0 mt-0.5" />
             <div className="space-y-1">
-              <p className="font-semibold text-stone-100">{t("limited_remote")}</p>
+              <p className="font-semibold text-white">{t("limited_remote")}</p>
               <p>{errorLog}</p>
-              <p className="text-[10px] text-stone-400">{t("high_demand_msg")}</p>
+              <p className="text-[11px] text-sky-200/75">{t("high_demand_msg")}</p>
             </div>
             <button 
               onClick={() => setErrorLog(null)} 
-              className="ml-auto text-stone-405 hover:text-stone-205 transition-colors p-1"
+              className="ml-auto text-sky-200/75 hover:text-sky-50 transition-colors p-1 cursor-pointer"
               id="dismiss-error-btn"
             >
               <X className="w-4 h-4" />
@@ -1358,8 +1695,8 @@ export default function App() {
               />
             ) : (
               <div 
-                className={`relative border-2 rounded-2xl overflow-hidden bg-stone-900/30 backdrop-blur-sm p-4 flex flex-col items-center transition-all duration-300 ${
-                  isDragging ? "border-amber-550 bg-stone-900/50" : "border-stone-850"
+                className={`relative border-2 rounded-2xl overflow-hidden bg-[#0B1120]/90 backdrop-blur-md p-4 flex flex-col items-center transition-all duration-300 shadow-[0_0_28px_-8px_rgba(45,212,191,0.25)] ${
+                  isDragging ? "border-cyan-300 bg-slate-900/70 shadow-[0_0_32px_rgba(34,211,238,0.45)]" : "border-teal-400/60"
                 }`}
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
@@ -1370,8 +1707,8 @@ export default function App() {
                  {/* Visual Header in Canvas Card */}
                 <div className="w-full flex justify-between items-center mb-3">
                   <div className="flex items-center gap-2">
-                    <span className={`w-2 h-2 rounded-full ${customReport ? (isFallbackActive ? "bg-amber-500 animate-pulse" : "bg-emerald-500 animate-ping") : "bg-stone-700 animate-pulse"}`} />
-                    <span className="text-[10px] font-mono text-stone-400">
+                    <span className={`w-2 h-2 rounded-full ${customReport ? (isFallbackActive ? "bg-[#22D3EE]" : "bg-teal-400") : "bg-slate-600"}`} />
+                    <span className="text-[10px] font-mono text-sky-200/75">
                       {customReport 
                         ? (isFallbackActive ? t("local_metric_active") : t("image_analyzed_gemini")) 
                         : (language === "es" ? "ESCÁNER EN ESPERA" : language === "fr" ? "ATTENTE DE PORTRAIT" : "SCANNER WAITING")}
@@ -1385,10 +1722,10 @@ export default function App() {
                           setAgingYears(nextAge);
                           playAgingSliderChangeSound(nextAge);
                         }}
-                        className={`text-[10px] font-mono px-2 py-0.5 rounded-md border flex items-center gap-1 cursor-pointer transition-all duration-300 ${
+                        className={`text-[10px] font-mono px-2.5 py-1 rounded-lg border flex items-center gap-1 cursor-pointer transition-all duration-200 ${
                           agingYears > 0 
-                            ? "bg-amber-500 text-stone-950 border-amber-400 font-bold shadow-md shadow-amber-500/10 animate-pulse" 
-                            : "bg-stone-900 text-stone-300 border-stone-800 hover:text-amber-400 hover:border-amber-400/30"
+                            ? "bg-[#22D3EE] text-[#070B14] border-[#67E8F9] font-bold shadow-md shadow-[#22D3EE]/15" 
+                            : "bg-slate-900 text-sky-100/90 border-cyan-400/40 hover:text-[#67E8F9] hover:border-cyan-300"
                         }`}
                         id="toggle-aging-filter-mode-btn"
                       >
@@ -1397,7 +1734,7 @@ export default function App() {
                       </button>
                       <button
                         onClick={handleReset}
-                        className="text-[10px] font-mono text-amber-400 hover:text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/20 cursor-pointer"
+                        className="text-[10px] font-mono text-[#67E8F9] hover:text-white bg-[#22D3EE]/10 px-2.5 py-1 rounded-lg border border-[#22D3EE]/25 cursor-pointer transition-colors"
                         id="reset-to-demo-btn"
                       >
                         {language === "fr" ? "Effacer" : language === "en" ? "Clear" : "Borrar"}
@@ -1408,20 +1745,20 @@ export default function App() {
 
                 {/* Sub-workspace image viewer with hotspots overlay */}
                 <div 
-                  className="relative w-full aspect-square rounded-xl overflow-hidden bg-stone-950 border border-stone-800 shadow-inner group" 
+                  className="relative w-full aspect-square rounded-xl overflow-hidden bg-[#060911] border-2 border-cyan-400/45 shadow-inner group" 
                   id="face-image-viewer-frame"
                   onMouseEnter={() => setIsFaceViewerHovered(true)}
                   onMouseLeave={() => setIsFaceViewerHovered(false)}
                 >
                   {analyzing && (
-                    <div className="absolute inset-0 bg-stone-950/80 backdrop-blur-sm flex flex-col items-center justify-center space-y-4 z-20" id="analyzing-blocker">
+                    <div className="absolute inset-0 bg-[#070B14]/85 backdrop-blur-sm flex flex-col items-center justify-center space-y-4 z-20" id="analyzing-blocker">
                       <div className="relative w-16 h-16" id="spinning-loader-graphic">
-                        <div className="absolute inset-0 border-4 border-amber-500/10 rounded-full" />
-                        <div className="absolute inset-0 border-4 border-amber-500 border-t-transparent rounded-full animate-spin" />
+                        <div className="absolute inset-0 border-4 border-[#22D3EE]/15 rounded-full" />
+                        <div className="absolute inset-0 border-4 border-[#22D3EE] border-t-transparent rounded-full animate-spin" />
                       </div>
                       <div className="text-center space-y-1">
-                        <p className="text-sm font-bold text-stone-200">{t("analyzing_title")}</p>
-                        <p className="text-[10px] text-stone-400 font-mono">{t("analyzing_subtitle")}</p>
+                        <p className="text-base font-serif font-semibold text-white">{t("analyzing_title")}</p>
+                        <p className="text-[11px] text-sky-200/75 font-mono">{t("analyzing_subtitle")}</p>
                       </div>
                     </div>
                   )}
@@ -1433,11 +1770,11 @@ export default function App() {
                       {!analyzing && (
                         <button
                           onClick={() => setIsFlipped(prev => !prev)}
-                          className="absolute top-3 right-3 z-30 flex items-center justify-center p-2 rounded-lg bg-stone-950/80 border border-stone-800 text-stone-300 hover:text-amber-400 hover:border-amber-500/30 transition-all duration-300 shadow-lg cursor-pointer group/flip-btn animate-fade-in"
+                          className="absolute top-3 right-3 z-30 flex items-center justify-center p-2 rounded-lg bg-[#070B14]/85 border border-white/[0.12] text-sky-100/90 hover:text-[#22D3EE] hover:border-[#22D3EE]/40 transition-all duration-300 shadow-lg cursor-pointer group/flip-btn animate-fade-in"
                           id="manual-flip-toggle-btn"
                           title={language === "es" ? "Girar rostro (Asimetría)" : language === "fr" ? "Retourner (Asymétrie)" : "Flip face view"}
                         >
-                          <RefreshCw className={`w-3.5 h-3.5 transition-transform duration-500 ${isFlipped ? "rotate-180 text-amber-400 animate-pulse" : "text-stone-400"}`} />
+                          <RefreshCw className={`w-3.5 h-3.5 transition-transform duration-500 ${isFlipped ? "rotate-180 text-[#22D3EE]" : "text-sky-200/75"}`} />
                         </button>
                       )}
 
@@ -1469,10 +1806,10 @@ export default function App() {
                             />
                             
                             {/* Visual Hint Badge */}
-                            <div className="absolute bottom-3 left-3 bg-stone-950/85 backdrop-blur border border-stone-800 text-stone-300 font-mono text-[9px] font-bold px-2 py-1 rounded-md shadow-lg pointer-events-none select-none z-10 flex items-center gap-1.5 transition-all duration-300 group-hover:opacity-0" id="normal-view-indicator-badge">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                            <div className="absolute bottom-3 left-3 bg-[#070B14]/85 backdrop-blur border border-white/[0.1] text-sky-50 font-mono text-[9px] font-bold px-2.5 py-1 rounded-md shadow-lg pointer-events-none select-none z-10 flex items-center gap-1.5 transition-all duration-300 group-hover:opacity-0" id="normal-view-indicator-badge">
+                              <span className="w-1.5 h-1.5 rounded-full bg-teal-400" />
                               <span>{language === "es" ? "Vista Normal" : language === "fr" ? "Vue Normale" : "Normal View"}</span>
-                              <span className="text-stone-500 text-[8px] font-sans">
+                              <span className="text-sky-200/75 text-[8px] font-sans">
                                 {language === "es" ? "(Pasa el cursor)" : language === "fr" ? "(Survoler)" : "(Hover to Flip)"}
                               </span>
                             </div>
@@ -1498,8 +1835,8 @@ export default function App() {
                             />
                             
                             {/* Label Indicator for Mirrored View (rotated back so it's readable) */}
-                            <div className="absolute bottom-3 right-3 bg-amber-500/90 backdrop-blur border border-amber-600/50 text-stone-950 font-mono text-[10px] font-black px-2 py-1 rounded-md shadow-lg pointer-events-none select-none z-10 [transform:rotateY(180deg)] flex items-center gap-1.5" id="mirrored-view-indicator-badge">
-                              <span className="w-1.5 h-1.5 rounded-full bg-stone-950 animate-pulse" />
+                            <div className="absolute bottom-3 right-3 bg-[#22D3EE]/95 backdrop-blur border border-[#67E8F9]/60 text-[#070B14] font-mono text-[10px] font-bold px-2.5 py-1 rounded-md shadow-lg pointer-events-none select-none z-10 [transform:rotateY(180deg)] flex items-center gap-1.5" id="mirrored-view-indicator-badge">
+                              <span className="w-1.5 h-1.5 rounded-full bg-[#070B14]" />
                               <span>{language === "es" ? "Vista Espejada (Asimetría Natural)" : language === "fr" ? "Vue Miroir (Asymétrie Naturelle)" : "Mirrored View (Natural Asymmetry)"}</span>
                             </div>
                           </div>
@@ -1531,11 +1868,11 @@ export default function App() {
 
                           {/* Dotted Centerline alignment indicator */}
                           <div 
-                            className="absolute inset-y-0 w-px border-l-2 border-dashed border-amber-500 z-20 shadow-[0_0_8px_rgba(245,158,11,0.6)]" 
+                            className="absolute inset-y-0 w-px border-l-2 border-dashed border-[#22D3EE] z-20 shadow-[0_0_8px_rgba(34,211,238,0.6)]" 
                             style={{ left: `${symmetryData?.midX ?? 50}%` }}
                           />
                           <div 
-                            className="absolute top-2 -translate-x-1/2 bg-amber-500 text-stone-950 font-mono text-[8px] font-black px-1.5 py-0.5 rounded shadow z-30"
+                            className="absolute top-2 -translate-x-1/2 bg-[#22D3EE] text-[#070B14] font-mono text-[8px] font-bold px-1.5 py-0.5 rounded shadow z-30"
                             style={{ left: `${symmetryData?.midX ?? 50}%` }}
                           >
                             MIDLINE
@@ -1639,27 +1976,27 @@ export default function App() {
                   ) : (
                     <div 
                       onClick={() => fileInputRef.current?.click()}
-                      className="absolute inset-0 flex flex-col items-center justify-center bg-stone-950 text-stone-500 hover:text-amber-400 transition-all duration-500 p-6 text-center space-y-4 cursor-pointer group" 
+                      className="absolute inset-0 flex flex-col items-center justify-center bg-[#060A13] text-sky-200/75 hover:text-[#67E8F9] transition-all duration-500 p-6 text-center space-y-4 cursor-pointer group" 
                       id="blank-viewer-fallback"
                     >
                       {/* Interactive Biometric Face Alignment Blueprint SVG */}
                       <div className="relative w-48 h-48 flex items-center justify-center" id="standby-biometric-blueprint-container">
-                        <div className="absolute -inset-6 bg-amber-500/5 rounded-full blur-2xl animate-pulse duration-[4000ms]" />
+                        <div className="absolute -inset-6 bg-teal-400/[0.06] rounded-full blur-2xl" />
                         
-                        <svg viewBox="0 0 200 200" className="w-full h-full text-stone-800 group-hover:text-amber-500/25 transition-colors duration-700 relative z-10" id="morphoface-blueprint-svg">
+                        <svg viewBox="0 0 200 200" className="w-full h-full text-slate-700 group-hover:text-teal-400/40 transition-colors duration-700 relative z-10" id="morphoface-blueprint-svg">
                           {/* Outer sacred geometry / radar grids */}
-                          <circle cx="100" cy="100" r="92" fill="none" stroke="currentColor" strokeWidth="0.5" strokeDasharray="1 5" className="opacity-40 animate-[spin_120s_linear_infinite]" />
-                          <circle cx="100" cy="100" r="80" fill="none" stroke="currentColor" strokeWidth="0.5" strokeDasharray="3 3" className="opacity-30" />
-                          <circle cx="100" cy="100" r="54" fill="none" stroke="currentColor" strokeWidth="0.5" className="opacity-20" />
+                          <circle cx="100" cy="100" r="92" fill="none" stroke="currentColor" strokeWidth="0.6" strokeDasharray="1 5" className="opacity-50 animate-[spin_120s_linear_infinite]" />
+                          <circle cx="100" cy="100" r="80" fill="none" stroke="currentColor" strokeWidth="0.6" strokeDasharray="3 3" className="opacity-35" />
+                          <circle cx="100" cy="100" r="54" fill="none" stroke="currentColor" strokeWidth="0.5" className="opacity-25" />
                           
                           {/* Sacred geometrical alignment star frame */}
-                          <path d="M 100 12 L 188 100 L 100 188 L 12 100 Z" fill="none" stroke="currentColor" strokeWidth="0.5" className="opacity-15" />
-                          <path d="M 38 38 L 162 38 L 162 162 L 38 162 Z" fill="none" stroke="currentColor" strokeWidth="0.5" strokeDasharray="2 2" className="opacity-10" />
+                          <path d="M 100 12 L 188 100 L 100 188 L 12 100 Z" fill="none" stroke="currentColor" strokeWidth="0.5" className="opacity-20" />
+                          <path d="M 38 38 L 162 38 L 162 162 L 38 162 Z" fill="none" stroke="currentColor" strokeWidth="0.5" strokeDasharray="2 2" className="opacity-15" />
 
                           {/* Axis guides and face measurements */}
-                          <line x1="100" y1="10" x2="100" y2="190" stroke="rgba(245, 158, 11, 0.25)" strokeWidth="0.75" strokeDasharray="2 2" className="animate-pulse" />
-                          <line x1="25" y1="88" x2="175" y2="88" stroke="rgba(245, 158, 11, 0.15)" strokeWidth="0.75" />
-                          <line x1="38" y1="126" x2="162" y2="126" stroke="rgba(245, 158, 11, 0.15)" strokeWidth="0.5" />
+                          <line x1="100" y1="10" x2="100" y2="190" stroke="rgba(45, 212, 191, 0.3)" strokeWidth="0.75" strokeDasharray="2 2" />
+                          <line x1="25" y1="88" x2="175" y2="88" stroke="rgba(34, 211, 238, 0.22)" strokeWidth="0.75" />
+                          <line x1="38" y1="126" x2="162" y2="126" stroke="rgba(34, 211, 238, 0.2)" strokeWidth="0.5" />
 
                           {/* Outer Head Silhouette */}
                           <path 
@@ -1667,60 +2004,59 @@ export default function App() {
                             fill="none" 
                             stroke="currentColor" 
                             strokeWidth="1.25" 
-                            className="group-hover:stroke-amber-500/45 transition-colors duration-700" 
+                            className="group-hover:stroke-[#22D3EE]/60 transition-colors duration-700" 
                           />
 
                           {/* Left and Right Ears */}
-                          <path d="M 44 86 C 36 86, 36 110, 44 110" fill="none" stroke="currentColor" strokeWidth="0.75" className="opacity-40" />
-                          <path d="M 156 86 C 164 86, 164 110, 156 110" fill="none" stroke="currentColor" strokeWidth="0.75" className="opacity-40" />
+                          <path d="M 44 86 C 36 86, 36 110, 44 110" fill="none" stroke="currentColor" strokeWidth="0.75" className="opacity-45" />
+                          <path d="M 156 86 C 164 86, 164 110, 156 110" fill="none" stroke="currentColor" strokeWidth="0.75" className="opacity-45" />
 
                           {/* Eyebrows contour */}
-                          <path d="M 60 74 Q 74 67 85 73" fill="none" stroke="rgba(245, 158, 11, 0.25)" strokeWidth="1" />
-                          <path d="M 140 74 Q 126 67 115 73" fill="none" stroke="rgba(245, 158, 11, 0.25)" strokeWidth="1" />
+                          <path d="M 60 74 Q 74 67 85 73" fill="none" stroke="rgba(34, 211, 238, 0.35)" strokeWidth="1" />
+                          <path d="M 140 74 Q 126 67 115 73" fill="none" stroke="rgba(34, 211, 238, 0.35)" strokeWidth="1" />
 
                           {/* Eyeball coordinates mapping */}
-                          <circle cx="72" cy="88" r="4.5" fill="none" stroke="rgba(245, 158, 11, 0.3)" strokeWidth="0.75" />
-                          <circle cx="128" cy="88" r="4.5" fill="none" stroke="rgba(245, 158, 11, 0.3)" strokeWidth="0.75" />
-                          <circle cx="72" cy="88" r="1" fill="#f59e0b" className="opacity-80" />
-                          <circle cx="128" cy="88" r="1" fill="#f59e0b" className="opacity-80" />
+                          <circle cx="72" cy="88" r="4.5" fill="none" stroke="rgba(45, 212, 191, 0.4)" strokeWidth="0.75" />
+                          <circle cx="128" cy="88" r="4.5" fill="none" stroke="rgba(45, 212, 191, 0.4)" strokeWidth="0.75" />
+                          <circle cx="72" cy="88" r="1.2" fill="#2dd4bf" className="opacity-90" />
+                          <circle cx="128" cy="88" r="1.2" fill="#2dd4bf" className="opacity-90" />
 
                           {/* Triangular nose zone line mapping */}
-                          <path d="M 100 74 L 100 114 Q 100 120 106 118" fill="none" stroke="rgba(245, 158, 11, 0.3)" strokeWidth="1" />
+                          <path d="M 100 74 L 100 114 Q 100 120 106 118" fill="none" stroke="rgba(34, 211, 238, 0.4)" strokeWidth="1" />
 
                           {/* Mouth guidelines */}
-                          <path d="M 84 138 Q 100 144 116 138" fill="none" stroke="rgba(245, 158, 11, 0.4)" strokeWidth="1" />
-                          <path d="M 88 138 Q 100 133 112 138" fill="none" stroke="rgba(245, 158, 11, 0.2)" strokeWidth="0.75" />
+                          <path d="M 84 138 Q 100 144 116 138" fill="none" stroke="rgba(34, 211, 238, 0.45)" strokeWidth="1" />
+                          <path d="M 88 138 Q 100 133 112 138" fill="none" stroke="rgba(34, 211, 238, 0.25)" strokeWidth="0.75" />
 
-                          {/* Glowing pulsing laser nodes on primary biometric receiver targets */}
-                          <circle cx="100" cy="48" r="3" fill="#f59e0b" className="animate-ping" style={{ animationDuration: '3s' }} />
-                          <circle cx="100" cy="48" r="1.5" fill="#f59e0b" />
+                          {/* Biometric receiver target nodes */}
+                          <circle cx="100" cy="48" r="3" fill="#22D3EE" className="animate-ping" style={{ animationDuration: '3s' }} />
+                          <circle cx="100" cy="48" r="1.5" fill="#22D3EE" />
 
-                          <circle cx="72" cy="88" r="3" fill="#f59e0b" className="animate-ping" style={{ animationDuration: '2.5s' }} />
-                          <circle cx="128" cy="88" r="3" fill="#f59e0b" className="animate-ping" style={{ animationDuration: '2.5s', animationDelay: '0.4s' }} />
+                          <circle cx="72" cy="88" r="3" fill="#2dd4bf" className="animate-ping" style={{ animationDuration: '2.5s' }} />
+                          <circle cx="128" cy="88" r="3" fill="#2dd4bf" className="animate-ping" style={{ animationDuration: '2.5s', animationDelay: '0.4s' }} />
 
-                          <circle cx="100" cy="116" r="3" fill="#f59e0b" className="animate-ping" style={{ animationDuration: '2s', animationDelay: '0.8s' }} />
-                          <circle cx="100" cy="116" r="1.5" fill="#f59e0b" />
+                          <circle cx="100" cy="116" r="3" fill="#22D3EE" className="animate-ping" style={{ animationDuration: '2s', animationDelay: '0.8s' }} />
+                          <circle cx="100" cy="116" r="1.5" fill="#22D3EE" />
 
-                          <circle cx="100" cy="162" r="3" fill="#f59e0b" className="animate-ping" style={{ animationDuration: '3.5s', animationDelay: '1.2s' }} />
-                          <circle cx="100" cy="162" r="1.5" fill="#f59e0b" />
+                          <circle cx="100" cy="162" r="3" fill="#2dd4bf" className="animate-ping" style={{ animationDuration: '3.5s', animationDelay: '1.2s' }} />
+                          <circle cx="100" cy="162" r="1.5" fill="#2dd4bf" />
 
                           {/* Peripheral alignment pins */}
-                          <circle cx="56" cy="112" r="2" fill="rgba(245, 158, 11, 0.5)" />
-                          <circle cx="144" cy="112" r="2" fill="rgba(245, 158, 11, 0.5)" />
+                          <circle cx="56" cy="112" r="2" fill="rgba(34, 211, 238, 0.55)" />
+                          <circle cx="144" cy="112" r="2" fill="rgba(34, 211, 238, 0.55)" />
                         </svg>
                       </div>
 
                       <div className="space-y-2 relative z-10">
-                        <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/20 text-[9px] font-mono font-bold text-amber-500 animate-pulse uppercase tracking-widest">
-                          <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-ping" />
-                          {language === "es" ? "ESCÁNER EN ESPERA" : language === "fr" ? "ATTENTE PORTRAIT" : "STANDBY ACTIVE"}
-                        </div>
+                        <p className="text-[10px] font-mono font-medium text-teal-300/90 uppercase tracking-[0.2em]">
+                          {language === "es" ? "ESCÁNER LISTO" : language === "fr" ? "SCANNER PRÊT" : "SCANNER READY"}
+                        </p>
                         <div>
-                          <p className="text-xs font-bold text-stone-300 group-hover:text-amber-400 transition-colors">
+                          <p className="text-sm font-semibold text-sky-50 group-hover:text-[#67E8F9] transition-colors">
                             {language === "es" ? "Arrastra tu foto aquí o haz clic para subir" : language === "fr" ? "Glissez votre photo ici ou cliquez pour téléverser" : "Drag your portrait here or click to upload"}
                           </p>
-                          <p className="text-[10px] text-stone-600 font-mono">
-                            {language === "es" ? "Soporta JPG, PNG • Seguro & Confidencial" : language === "fr" ? "Supporte JPG, PNG • Sûr & Confidentiel" : "Supports JPG, PNG • Secure & Confidential"}
+                          <p className="text-[11px] text-cyan-500 font-mono mt-1">
+                            {language === "es" ? "Soporta JPG, PNG · Seguro & Confidencial" : language === "fr" ? "Supporte JPG, PNG · Sûr & Confidentiel" : "Supports JPG, PNG · Secure & Confidential"}
                           </p>
                         </div>
                       </div>
@@ -1732,7 +2068,7 @@ export default function App() {
                     <motion.div
                       animate={{ top: ["0%", "100%", "0%"] }}
                       transition={{ repeat: Infinity, duration: 2, ease: "linear" }}
-                      className="absolute left-0 right-0 h-0.5 bg-amber-500 shadow-[0_0_12px_#f59e0b] pointer-events-none z-10"
+                      className="absolute left-0 right-0 h-0.5 bg-teal-400 shadow-[0_0_12px_#2dd4bf] pointer-events-none z-10"
                       id="analyzing-laser-beam"
                     />
                   )}
@@ -1831,8 +2167,8 @@ export default function App() {
                               }}
                             />
                             <motion.span 
-                              className={`relative block w-3.5 h-3.5 rounded-full border-2 border-stone-950 transition-all duration-300 shadow-${
-                                isSelected ? "md bg-white scale-125" : "sm bg-teal-400 group-hover/dot:bg-amber-400 group-hover/dot:scale-110"
+                              className={`relative block w-3.5 h-3.5 rounded-full border-2 border-[#070B14] transition-all duration-300 ${
+                                isSelected ? "shadow-md bg-white scale-125" : "shadow-sm bg-teal-400 group-hover/dot:bg-[#22D3EE] group-hover/dot:scale-110"
                               }`}
                               animate={{
                                 scale: isSelected ? [1.25, 1.45, 1.25] : [1, 1.15, 1],
@@ -1844,7 +2180,7 @@ export default function App() {
                                 delay: idx * 0.2
                               }}
                             />
-                            <span className={`absolute top-4 left-1/2 transform -translate-x-1/2 px-2 py-0.5 bg-stone-950/90 text-[8px] font-mono text-stone-300 rounded border border-stone-800 opacity-0 group-hover/dot:opacity-100 transition-opacity whitespace-nowrap z-20 pointer-events-none`}>
+                            <span className={`absolute top-4 left-1/2 transform -translate-x-1/2 px-2 py-0.5 bg-[#070B14]/95 text-[8px] font-mono text-sky-50 rounded border border-white/[0.12] opacity-0 group-hover/dot:opacity-100 transition-opacity whitespace-nowrap z-20 pointer-events-none`}>
                               {translateLandmarkLabel(mark.label)}
                             </span>
                           </button>
@@ -1859,31 +2195,28 @@ export default function App() {
                   <motion.div 
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="w-full mt-3 bg-stone-900 border border-amber-500/30 rounded-xl p-4 space-y-4 shadow-xl shadow-amber-500/5 relative overflow-hidden"
+                    className="w-full mt-3 bg-[#0D1526] border-2 border-cyan-400/60 rounded-xl p-4 space-y-4 shadow-[0_0_24px_-6px_rgba(34,211,238,0.28)] relative overflow-hidden"
                     id="aging-controls-dock"
                   >
-                    {/* Glowing corner effect for AI vibe */}
-                    <div className="absolute top-0 right-0 w-24 h-24 bg-amber-500/5 rounded-full blur-2xl pointer-events-none" />
-
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
-                        <Hourglass className="w-4 h-4 text-amber-500 animate-spin" style={{ animationDuration: '6s' }} />
-                        <h4 className="text-xs font-bold font-mono text-amber-400 uppercase tracking-widest">
+                        <Hourglass className="w-4 h-4 text-[#22D3EE] animate-spin" style={{ animationDuration: '6s' }} />
+                        <h4 className="text-xs font-bold font-mono text-[#67E8F9] uppercase tracking-widest">
                           {agingTranslations[language].title}
                         </h4>
                       </div>
-                      <span className="text-xs font-bold text-amber-300 font-mono bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
+                      <span className="text-xs font-bold text-[#67E8F9] font-mono tabular-nums bg-[#22D3EE]/10 px-2.5 py-0.5 rounded border border-[#22D3EE]/25">
                         {agingYears === 0 ? agingTranslations[language].original : agingTranslations[language].yearsOffset.replace("{y}", String(agingYears))}
                       </span>
                     </div>
 
-                    <p className="text-[11px] text-stone-400 leading-normal">
+                    <p className="text-xs text-sky-100/90 leading-normal">
                       {agingTranslations[language].desc}
                     </p>
 
                     {/* RANGE SLIDER */}
                     <div className="space-y-1.5">
-                      <div className="flex justify-between text-[10px] font-mono text-stone-500 px-1">
+                      <div className="flex justify-between text-[10px] font-mono tabular-nums text-sky-200/75 px-1">
                         <span>{agingTranslations[language].original}</span>
                         <span>+15</span>
                         <span>+30</span>
@@ -1901,17 +2234,17 @@ export default function App() {
                           setAgingYears(val);
                           playAgingSliderChangeSound(val);
                         }}
-                        className="w-full h-1.5 bg-stone-850 rounded-lg appearance-none cursor-pointer accent-amber-500 focus:outline-none"
+                        className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-[#22D3EE] focus:outline-none"
                         id="aging-range-slider"
                       />
                     </div>
 
                     {/* PERSONALIZED AGING DIAGNOSAL REPORT CARD */}
                     {activeReport && (
-                      <div className="bg-stone-950/60 border border-stone-850 p-3 rounded-lg space-y-1.5">
-                        <div className="flex items-center gap-2 text-stone-200">
-                          <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                          <h5 className="text-[11px] font-extrabold uppercase font-mono tracking-wider text-stone-300 text-left">
+                      <div className="bg-[#070B14]/80 border border-cyan-400/40 p-3.5 rounded-lg space-y-1.5">
+                        <div className="flex items-center gap-2 text-white">
+                          <Sparkles className="w-3.5 h-3.5 text-[#22D3EE]" />
+                          <h5 className="text-[11px] font-bold uppercase font-mono tracking-wider text-sky-50 text-left">
                             {activeReport.overallType === "Dilatado" 
                               ? agingTranslations[language].dilatado 
                               : activeReport.overallType === "Concentrado"
@@ -1919,7 +2252,7 @@ export default function App() {
                                 : agingTranslations[language].mixto}
                           </h5>
                         </div>
-                        <p className="text-[10.5px] text-stone-400 leading-relaxed font-sans text-left">
+                        <p className="text-xs text-sky-100/90 leading-relaxed font-sans text-left">
                           {activeReport.overallType === "Dilatado" 
                             ? agingTranslations[language].dilatadoText 
                             : activeReport.overallType === "Concentrado"
@@ -1930,12 +2263,12 @@ export default function App() {
                     )}
                   </motion.div>
                 ) : (
-                  <div className="w-full mt-3 flex items-center justify-between text-stone-400 text-[10px] font-mono bg-stone-950/40 p-2.5 border border-stone-850 rounded-lg" id="hotspot-interaction-help">
-                    <div className="flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-teal-400 inline-block animate-pulse" />
+                  <div className="w-full mt-3 flex items-center justify-between text-sky-100/90 text-[11px] font-mono bg-[#070B14]/65 px-3 py-2.5 border border-teal-400/45 rounded-xl" id="hotspot-interaction-help">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2 h-2 rounded-full bg-teal-400 inline-block" />
                       <span>{t("pulse_green_dots")}</span>
                     </div>
-                    <HelpCircle className="w-3.5 h-3.5 text-stone-500" />
+                    <HelpCircle className="w-3.5 h-3.5 text-teal-300" />
                   </div>
                 )}
 
@@ -1950,16 +2283,16 @@ export default function App() {
                   initial={{ opacity: 0, height: 0 }}
                   animate={{ opacity: 1, height: "auto" }}
                   exit={{ opacity: 0, height: 0 }}
-                  className="bg-stone-900 border border-stone-800 rounded-xl p-4 overflow-hidden"
+                  className="bg-[#0C1322] border-2 border-cyan-400/65 rounded-2xl p-5 overflow-hidden shadow-[0_0_26px_-6px_rgba(34,211,238,0.28)]"
                   id="landmark-details-card"
                 >
                   <div className="flex items-center justify-between mb-2">
-                    <span className="text-[10px] font-mono text-amber-400 font-bold tracking-wider uppercase">
+                    <span className="text-[10px] font-mono text-[#22D3EE] font-semibold tracking-widest uppercase">
                       {t("selected_detail_reading")}
                     </span>
                     <button
                       onClick={() => setSelectedLandmark(null)}
-                      className="text-stone-400 hover:text-stone-200 cursor-pointer"
+                      className="text-sky-200/75 hover:text-white cursor-pointer"
                       id="close-landmark-detail"
                     >
                       <X className="w-3.5 h-3.5" />
@@ -1970,14 +2303,14 @@ export default function App() {
                     const explObj = getLandmarkExplanation(selectedLandmark.label);
                     return (
                       <div className="space-y-2">
-                        <h4 className="text-sm font-extrabold text-stone-100 flex items-center gap-2">
-                          <Eye className="w-4 h-4 text-amber-500 shrink-0" />
+                        <h4 className="text-base font-serif font-semibold text-cyan-50 flex items-center gap-2">
+                          <Eye className="w-4 h-4 text-teal-400 shrink-0" />
                           {explObj.title} ({translateLandmarkLabel(selectedLandmark.label)})
                         </h4>
-                        <p className="text-xs text-stone-300 leading-relaxed">
+                        <p className="text-xs text-sky-100/90 leading-relaxed">
                           {explObj.desc}
                         </p>
-                        <p className="text-[10px] italic text-stone-400 font-mono border-l border-amber-500/20 pl-2">
+                        <p className="text-sm italic text-[#67E8F9]/90 font-serif pt-1">
                           {explObj.quote}
                         </p>
                       </div>
@@ -1989,15 +2322,15 @@ export default function App() {
 
             {/* Scans History Card Panel */}
             {scansList.length > 0 && (
-              <div className="bg-stone-950/50 border border-stone-900 p-4 rounded-2xl space-y-3" id="scans-history-card">
+              <div className="bg-[#0B1120]/85 border-2 border-sky-400/60 p-4 rounded-2xl space-y-3 shadow-[0_0_24px_-6px_rgba(56,189,248,0.22)]" id="scans-history-card">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-mono text-stone-400 uppercase tracking-widest flex items-center gap-2">
-                    <BookOpen className="w-3.5 h-3.5 text-amber-500/80" />
+                  <h3 className="text-xs font-mono text-sky-100/90 uppercase tracking-widest flex items-center gap-2">
+                    <BookOpen className="w-3.5 h-3.5 text-[#22D3EE]" />
                     <span>{language === "fr" ? "ANALYSES RECENTES" : language === "en" ? "RECENT SCANS" : "HISTORIAL DE ESCANEOS"}</span>
                   </h3>
                   {showConfirmClear ? (
                     <div className="flex items-center gap-2" id="confirm-clear-panel">
-                      <span className="text-[9px] font-mono text-stone-500">{language === "fr" ? "Confirmer?" : language === "en" ? "Clear?" : "¿Seguro?"}</span>
+                      <span className="text-[10px] font-mono text-sky-200/75">{language === "fr" ? "Confirmer?" : language === "en" ? "Clear?" : "¿Seguro?"}</span>
                       <button
                         onClick={() => {
                           setScansList([]);
@@ -2005,14 +2338,14 @@ export default function App() {
                           setImageSrc(null);
                           setShowConfirmClear(false);
                         }}
-                        className="text-[9px] font-mono text-rose-450 hover:text-rose-400 font-bold"
+                        className="text-[10px] font-mono text-rose-400 hover:text-rose-300 font-bold cursor-pointer"
                         id="btn-confirm-clear"
                       >
                         {language === "fr" ? "[Oui]" : language === "en" ? "[Yes]" : "[Sí]"}
                       </button>
                       <button
                         onClick={() => setShowConfirmClear(false)}
-                        className="text-[9px] font-mono text-stone-400 hover:text-stone-300"
+                        className="text-[10px] font-mono text-sky-200/75 hover:text-sky-50 cursor-pointer"
                         id="btn-cancel-clear"
                       >
                         {language === "fr" ? "[Non]" : language === "en" ? "[No]" : "[No]"}
@@ -2021,7 +2354,7 @@ export default function App() {
                   ) : (
                     <button
                       onClick={() => setShowConfirmClear(true)}
-                      className="text-[9px] font-mono text-stone-500 hover:text-rose-400 transition-colors"
+                      className="text-[10px] font-mono text-sky-200/75 hover:text-rose-400 transition-colors cursor-pointer"
                       id="btn-trigger-clear-all"
                     >
                       {language === "fr" ? "[Vider]" : language === "en" ? "[Clear]" : "[Borrar todo]"}
@@ -2035,10 +2368,10 @@ export default function App() {
                     return (
                       <div 
                         key={s.id} 
-                        className={`group relative text-left rounded-xl border text-xs transition-all duration-350 flex flex-col gap-1.5 p-2 ${
+                        className={`group relative text-left rounded-xl border text-xs transition-all duration-200 flex flex-col gap-1.5 p-2.5 ${
                           isCurrent 
-                            ? "bg-amber-500/10 border-amber-500/40 text-amber-200 font-bold"
-                            : "bg-stone-900/60 border-stone-850 text-stone-400 hover:border-stone-800 hover:bg-stone-900/90"
+                            ? "bg-[#22D3EE]/15 border-2 border-cyan-300 text-[#67E8F9] font-semibold shadow-[0_0_16px_-4px_rgba(34,211,238,0.35)]"
+                            : "bg-slate-900/60 border-sky-400/35 text-sky-100/90 hover:border-sky-300/75 hover:bg-slate-900/90"
                         }`}
                         id={`picker-scan-${s.id}`}
                       >
@@ -2055,12 +2388,12 @@ export default function App() {
                             <img 
                               src={s.img} 
                               alt="" 
-                              className="w-5 h-5 rounded-full object-cover border border-stone-800 border-none shrink-0" 
+                              className="w-5 h-5 rounded-full object-cover shrink-0" 
                             />
                             <span className="truncate flex-1 font-mono text-[11px]">{s.name}</span>
                           </div>
-                          <span className="text-[10px] text-stone-500 font-normal line-clamp-1">
-                            {s.report.faceShape} • {(s.report.overallType || "").split(" ")[0]}
+                          <span className="text-[10px] text-sky-200/75 font-normal line-clamp-1">
+                            {s.report.faceShape} · {(s.report.overallType || "").split(" ")[0]}
                           </span>
                         </button>
 
@@ -2079,7 +2412,7 @@ export default function App() {
                               }
                             }
                           }}
-                          className="absolute right-2 top-2 w-4 h-4 rounded-full bg-stone-950/60 opacity-0 group-hover:opacity-100 flex items-center justify-center hover:bg-rose-500/10 hover:text-rose-450 text-stone-500 transition-all cursor-pointer"
+                          className="absolute right-2 top-2 w-4 h-4 rounded-full bg-slate-950/80 opacity-0 group-hover:opacity-100 flex items-center justify-center hover:bg-rose-500/15 hover:text-rose-400 text-sky-200/75 transition-all cursor-pointer"
                           title="Delete Scan"
                         >
                           <X className="w-2.5 h-2.5" />
@@ -2093,11 +2426,11 @@ export default function App() {
 
             {/* Educational Dynamic Simulator panel */}
             {simulatorMode && (
-              <div className="bg-stone-900 border border-stone-800 rounded-2xl p-4 space-y-4" id="sandbox-simulator-panel">
+              <div className="bg-[#0C1322] border-2 border-emerald-400/65 rounded-2xl p-5 space-y-4 shadow-[0_0_26px_-6px_rgba(52,211,153,0.25)]" id="sandbox-simulator-panel">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5">
-                    <Settings className="w-4 h-4 text-amber-500" />
-                    <h4 className="text-xs font-bold font-mono tracking-wider text-stone-200">
+                  <div className="flex items-center gap-2">
+                    <Settings className="w-4 h-4 text-[#22D3EE]" />
+                    <h4 className="text-xs font-bold font-mono tracking-wider text-white">
                       {language === "fr" 
                         ? "SANDBOX D'INTÉGRATION DES ZONES" 
                         : language === "en" 
@@ -2107,13 +2440,13 @@ export default function App() {
                   </div>
                   <button 
                     onClick={() => setSimulatorMode(false)}
-                    className="text-stone-500 hover:text-stone-300 cursor-pointer"
+                    className="text-sky-200/75 hover:text-white cursor-pointer"
                     id="close-sim-mode-btn"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
-                <p className="text-[11px] text-stone-404 leading-snug">
+                <p className="text-xs text-sky-100/90 leading-snug">
                   {language === "fr" 
                     ? "Faites glisser les curseurs pour simuler la dominance des trois zones faciales et observer la classification morpho-psychologique." 
                     : language === "en" 
@@ -2123,9 +2456,9 @@ export default function App() {
 
                 <div className="space-y-3" id="sim-sliders-area">
                   <div className="space-y-1">
-                    <div className="flex justify-between text-[11px]">
-                      <span className="text-purple-300 flex items-center gap-1"><Brain className="w-3 h-3"/> {language === "fr" ? "Intellectuel (Supérieur)" : language === "en" ? "Intellectual (Upper)" : "Intelectual (Superior)"}</span>
-                      <span className="font-mono">{simZones.intellectual}%</span>
+                    <div className="flex justify-between text-xs">
+                      <span className="text-sky-300 flex items-center gap-1.5"><Brain className="w-3.5 h-3.5"/> {language === "fr" ? "Intellectuel (Supérieur)" : language === "en" ? "Intellectual (Upper)" : "Intelectual (Superior)"}</span>
+                      <span className="font-mono tabular-nums text-sky-50">{simZones.intellectual}%</span>
                     </div>
                     <input 
                       type="range" 
@@ -2133,14 +2466,14 @@ export default function App() {
                       max="100" 
                       value={simZones.intellectual}
                       onChange={(e) => setSimZones({...simZones, intellectual: Number(e.target.value)})}
-                      className="w-full accent-purple-500 bg-stone-800 h-1.5 rounded-lg appearance-none cursor-pointer"
+                      className="w-full accent-sky-400 bg-slate-800 h-1.5 rounded-lg appearance-none cursor-pointer"
                     />
                   </div>
                   
                   <div className="space-y-1">
-                    <div className="flex justify-between text-[11px]">
-                      <span className="text-rose-300 flex items-center gap-1"><Heart className="w-3 h-3"/> {language === "fr" ? "Émotionnel (Moyen)" : language === "en" ? "Emotional (Middle)" : "Emocional (Media)"}</span>
-                      <span className="font-mono">{simZones.emotional}%</span>
+                    <div className="flex justify-between text-xs">
+                      <span className="text-rose-300 flex items-center gap-1.5"><Heart className="w-3.5 h-3.5"/> {language === "fr" ? "Émotionnel (Moyen)" : language === "en" ? "Emotional (Middle)" : "Emocional (Media)"}</span>
+                      <span className="font-mono tabular-nums text-sky-50">{simZones.emotional}%</span>
                     </div>
                     <input 
                       type="range" 
@@ -2148,14 +2481,14 @@ export default function App() {
                       max="100" 
                       value={simZones.emotional}
                       onChange={(e) => setSimZones({...simZones, emotional: Number(e.target.value)})}
-                      className="w-full accent-rose-500 bg-stone-800 h-1.5 rounded-lg appearance-none cursor-pointer"
+                      className="w-full accent-rose-400 bg-slate-800 h-1.5 rounded-lg appearance-none cursor-pointer"
                     />
                   </div>
 
                   <div className="space-y-1">
-                    <div className="flex justify-between text-[11px]">
-                      <span className="text-amber-300 flex items-center gap-1"><Zap className="w-3 h-3"/> {language === "fr" ? "Instinctif (Inférieur)" : language === "en" ? "Instinctive (Lower)" : "Instintiva (Inferior)"}</span>
-                      <span className="font-mono">{simZones.instinctive}%</span>
+                    <div className="flex justify-between text-xs">
+                      <span className="text-[#67E8F9] flex items-center gap-1.5"><Zap className="w-3.5 h-3.5"/> {language === "fr" ? "Instinctif (Inférieur)" : language === "en" ? "Instinctive (Lower)" : "Instintiva (Inferior)"}</span>
+                      <span className="font-mono tabular-nums text-sky-50">{simZones.instinctive}%</span>
                     </div>
                     <input 
                       type="range" 
@@ -2163,14 +2496,14 @@ export default function App() {
                       max="100" 
                       value={simZones.instinctive}
                       onChange={(e) => setSimZones({...simZones, instinctive: Number(e.target.value)})}
-                      className="w-full accent-amber-500 bg-stone-800 h-1.5 rounded-lg appearance-none cursor-pointer"
+                      className="w-full accent-[#22D3EE] bg-slate-800 h-1.5 rounded-lg appearance-none cursor-pointer"
                     />
                   </div>
                 </div>
 
                 {/* Outcome description for simulators */}
-                <div className="bg-stone-950 p-2.5 rounded-lg border border-stone-850 text-xs text-stone-300 leading-normal" id="simulator-output-box">
-                  <span className="text-[9px] font-mono text-amber-400 font-bold block uppercase mb-1">
+                <div className="bg-[#070B14]/80 p-3 rounded-xl border border-emerald-400/45 text-xs text-sky-100/90 leading-relaxed" id="simulator-output-box">
+                  <span className="text-[10px] font-mono text-[#22D3EE] font-semibold block uppercase mb-1">
                     {language === "fr" ? "ESTIMATION DE LA TENDANCE :" : language === "en" ? "ESTIMATED TEMPERAMENT TENDENCY:" : "TENDENCIA DEL TEMPERAMENTO ESTIMADO:"}
                   </span>
                   {(() => {
@@ -2205,9 +2538,9 @@ export default function App() {
           <section className="lg:col-span-7 space-y-6" id="report-view-section">
             
              {hasLoadedShared && (
-              <div className="bg-emerald-500/10 border border-emerald-500/25 rounded-2xl p-4 text-xs text-stone-300 flex items-center justify-between gap-3 animate-fade-in" id="shared-notification-bar">
+              <div className="bg-teal-500/10 border border-teal-500/25 rounded-2xl p-4 text-xs text-sky-50 flex items-center justify-between gap-3 animate-fade-in" id="shared-notification-bar">
                 <div className="flex items-center gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <CheckCircle2 className="w-4 h-4 text-teal-400 shrink-0" />
                   <p className="font-sans">
                      {localShare.sharedFromLink}
                   </p>
@@ -2217,7 +2550,7 @@ export default function App() {
                     window.history.pushState({}, document.title, window.location.pathname);
                     setHasLoadedShared(false);
                   }}
-                  className="text-[10px] uppercase font-mono tracking-wider font-extrabold text-amber-400 hover:text-amber-300 cursor-pointer pr-1"
+                  className="text-[10px] uppercase font-mono tracking-wider font-bold text-[#22D3EE] hover:text-[#67E8F9] cursor-pointer pr-1"
                   id="dismiss-shared-bar-btn"
                 >
                   [ {language === "fr" ? "Fermer" : language === "en" ? "Dismiss" : "Quitar"} ]
@@ -2226,11 +2559,11 @@ export default function App() {
             )}
 
              {isFallbackActive && (
-              <div className="bg-amber-500/10 border border-amber-500/25 rounded-2xl p-4 text-xs text-amber-300 flex items-start gap-3" id="fallback-notification-bar">
-                <AlertCircle className="w-4 h-4 text-amber-400 mt-0.5 shrink-0" />
+              <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/25 rounded-2xl p-4 text-xs text-[#67E8F9] flex items-start gap-3" id="fallback-notification-bar">
+                <AlertCircle className="w-4 h-4 text-[#22D3EE] mt-0.5 shrink-0" />
                 <div className="space-y-1">
-                  <p className="font-bold text-amber-200">{t("high_demand_title")}</p>
-                  <p className="text-stone-300 leading-relaxed">
+                  <p className="font-semibold text-[#67E8F9]">{t("high_demand_title")}</p>
+                  <p className="text-sky-100/90 leading-relaxed">
                     {t("high_demand_subtitle")}
                   </p>
                 </div>
@@ -2238,63 +2571,63 @@ export default function App() {
             )}
             
             {activeReport ? (
-              <div className="space-y-6 animate-fade-in text-left text-stone-200" id="complete-report-container">
+              <div className="space-y-6 animate-fade-in text-left text-sky-50" id="complete-report-container">
                 
                 {/* 1. Header Card - Complete Report Title & Fast Metadata */}
-                <div className="bg-stone-900/40 border border-stone-850 rounded-2xl p-6 space-y-4" id="report-main-identity-card">
+                <div className="bg-[#0B1120]/90 border-2 border-cyan-400/65 rounded-2xl p-6 space-y-5 shadow-[0_0_30px_-8px_rgba(34,211,238,0.28)]" id="report-main-identity-card">
                   
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-stone-850 pb-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-cyan-400/25 pb-4">
                     <div className="space-y-1">
-                      <span className="text-[10px] font-mono text-amber-300 bg-amber-500/10 px-2.5 py-0.5 rounded-full border border-amber-500/20 uppercase font-black tracking-widest block w-fit">
+                      <span className="text-[10px] font-mono text-[#22D3EE] uppercase font-semibold tracking-[0.18em] block">
                         {t("general_report_title")}
                       </span>
-                      <h3 className="text-xl font-bold tracking-tight text-stone-50" id="report-shape-heading">
-                        {t("face_shape_label")}: <span className="text-amber-400">{activeReport.faceShape}</span>
+                      <h3 className="text-2xl sm:text-3xl font-serif font-semibold tracking-tight text-cyan-50" id="report-shape-heading">
+                        {t("face_shape_label")}: <span className="text-[#67E8F9]">{activeReport.faceShape}</span>
                       </h3>
                       {shareSubjectName && (
-                        <p className="text-xs text-stone-400 font-mono">
+                        <p className="text-xs text-sky-200/75 font-mono">
                           {language === "fr" ? "Sujet : " : language === "en" ? "Subject: " : "Sujeto: "}
-                          <span className="text-stone-200 font-bold">{shareSubjectName}</span>
+                          <span className="text-white font-semibold">{shareSubjectName}</span>
                         </p>
                       )}
                     </div>
                     
-                    <div className="flex items-center gap-3 bg-stone-950/40 p-3 rounded-xl border border-stone-850/40 shrink-0">
+                    <div className="flex items-center gap-3.5 bg-[#070B14]/75 px-4 py-3 rounded-xl border border-teal-400/40 shrink-0">
                       <div className="text-right">
-                        <p className="text-[9px] font-mono text-stone-500 uppercase tracking-wider">{t("environment_type_label")}</p>
-                        <p className="text-xs font-bold text-teal-400 font-mono tracking-wide">{activeReport.overallType}</p>
+                        <p className="text-[9px] font-mono text-sky-200/75 uppercase tracking-wider">{t("environment_type_label")}</p>
+                        <p className="text-xs font-semibold text-teal-300 font-mono tracking-wide">{activeReport.overallType}</p>
                       </div>
-                      <div className="w-px h-8 bg-stone-800" />
+                      <div className="w-px h-8 bg-cyan-400/30" />
                       <div className="text-left">
-                        <p className="text-[9px] font-mono text-stone-500 uppercase tracking-wider">{t("temperament_label")}</p>
-                        <p className="text-xs font-bold text-amber-300 font-mono tracking-wide">{activeReport.temperament}</p>
+                        <p className="text-[9px] font-mono text-sky-200/75 uppercase tracking-wider">{t("temperament_label")}</p>
+                        <p className="text-xs font-semibold text-[#67E8F9] font-mono tracking-wide">{activeReport.temperament}</p>
                       </div>
                     </div>
                   </div>
 
                   {/* Dynamic Summary Quote by Louis Corman Model */}
-                  <div className="bg-stone-950/40 p-4 rounded-xl border border-stone-850 text-xs sm:text-sm text-stone-300 italic leading-relaxed relative" id="report-summary-quote">
-                    <div className="absolute left-2.5 top-2.5 text-xs text-amber-500/20 font-serif text-4xl block select-none pointer-events-none">“</div>
-                    <p className="relative z-10 pl-4 py-1">
+                  <div className="bg-[#070B14]/65 p-4 rounded-xl border border-cyan-400/35 text-sm text-sky-50 italic leading-relaxed relative" id="report-summary-quote">
+                    <div className="absolute left-3 top-2 text-[#22D3EE]/25 font-serif text-4xl block select-none pointer-events-none">“</div>
+                    <p className="relative z-10 pl-5 py-1 font-serif text-base sm:text-lg text-sky-50">
                       {language === "fr" ? (
-                        <>Le visage de ce sujet se classe selon la loi de dilatation-rétraction comme <strong className="text-amber-300">{activeReport.overallType}</strong>. Son tempérament dominant est <strong className="text-amber-300">{activeReport.temperament}</strong>, influençant directement ses décisions quotidiennes.</>
+                        <>Le visage de ce sujet se classe selon la loi de dilatation-rétraction comme <strong className="text-[#67E8F9] font-semibold">{activeReport.overallType}</strong>. Son tempérament dominant est <strong className="text-[#67E8F9] font-semibold">{activeReport.temperament}</strong>, influençant directement ses décisions quotidiennes.</>
                       ) : language === "en" ? (
-                        <>The face of this subject is classified under Corman's law of dilation-retraction as <strong className="text-amber-300">{activeReport.overallType}</strong>. Their dominant temperament is <strong className="text-amber-300">{activeReport.temperament}</strong>, directly influencing their daily decisions.</>
+                        <>The face of this subject is classified under Corman's law of dilation-retraction as <strong className="text-[#67E8F9] font-semibold">{activeReport.overallType}</strong>. Their dominant temperament is <strong className="text-[#67E8F9] font-semibold">{activeReport.temperament}</strong>, directly influencing their daily decisions.</>
                       ) : (
-                        <>El rostro de este sujeto se categoriza en la ley de dilatación-retracción como <strong className="text-amber-300">{activeReport.overallType}</strong>. Su temperamento dominante es <strong className="text-amber-300">{activeReport.temperament}</strong>, con una notable armonía ósea y receptiva que influye directamente en su toma de decisiones cotidianas.</>
+                        <>El rostro de este sujeto se categoriza en la ley de dilatación-retracción como <strong className="text-[#67E8F9] font-semibold">{activeReport.overallType}</strong>. Su temperamento dominante es <strong className="text-[#67E8F9] font-semibold">{activeReport.temperament}</strong>, con una notable armonía ósea y receptiva que influye directamente en su toma de decisiones cotidianas.</>
                       )}
                     </p>
                   </div>
 
                   {/* Actions Toolbar */}
-                  <div className="border-t border-stone-850 pt-4 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4" id="report-share-section-row">
-                    <p className="text-[11px] text-stone-400 font-sans leading-relaxed text-left max-w-sm">
+                  <div className="border-t border-cyan-400/30 pt-4 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4" id="report-share-section-row">
+                    <p className="text-xs text-sky-200/75 font-sans leading-relaxed text-left max-w-sm">
                       {localShare.shareDesc}
                     </p>
                     <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
                       <button
                         onClick={handleDownloadPdf}
-                        className="flex-1 md:flex-none flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-stone-900 border border-stone-800 text-stone-200 hover:bg-stone-850 hover:text-white active:scale-95 transition-all duration-200 text-xs font-bold font-mono tracking-wider cursor-pointer shadow-md select-none"
+                        className="flex-1 md:flex-none flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 border border-cyan-400/45 hover:border-cyan-300 text-sky-50 hover:bg-slate-800 hover:text-white active:scale-95 transition-all duration-200 text-xs font-semibold font-mono tracking-wider cursor-pointer select-none"
                         id="direct-pdf-btn"
                       >
                         <Download className="w-3.5 h-3.5" />
@@ -2303,10 +2636,10 @@ export default function App() {
 
                       <button
                         onClick={handleExportPng}
-                        className="flex-1 md:flex-none flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-stone-900 border border-stone-800 text-stone-200 hover:bg-stone-850 hover:text-white active:scale-95 transition-all duration-200 text-xs font-bold font-mono tracking-wider cursor-pointer shadow-md select-none"
+                        className="flex-1 md:flex-none flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 border border-teal-400/45 hover:border-teal-300 text-sky-50 hover:bg-slate-800 hover:text-white active:scale-95 transition-all duration-200 text-xs font-semibold font-mono tracking-wider cursor-pointer select-none"
                         id="direct-png-btn"
                       >
-                        <Sparkles className="w-3.5 h-3.5 text-amber-500 animate-pulse" />
+                        <Sparkles className="w-3.5 h-3.5 text-[#22D3EE]" />
                         <span>PNG</span>
                       </button>
 
@@ -2317,10 +2650,10 @@ export default function App() {
                           }
                           setIsShareModalOpen(true);
                         }}
-                        className="flex-1 md:flex-none flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-stone-950 hover:from-amber-400 hover:to-yellow-300 active:scale-95 transition-all duration-200 text-xs font-bold font-mono tracking-wider cursor-pointer shadow-lg shadow-amber-500/5 select-none shrink-0"
+                        className="flex-1 md:flex-none flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-400 to-teal-400 text-[#070B14] hover:brightness-105 active:scale-95 transition-all duration-200 text-xs font-semibold font-mono tracking-wider cursor-pointer shadow-lg shadow-[#22D3EE]/15 select-none shrink-0"
                         id="open-share-modal-btn"
                       >
-                        <Share2 className="w-3.5 h-3.5 fill-stone-950" />
+                        <Share2 className="w-3.5 h-3.5" />
                         <span>{localShare.shareAnalysis}</span>
                       </button>
                     </div>
@@ -2329,83 +2662,83 @@ export default function App() {
                 </div>
 
                 {/* 2. Zonas Faciales Section */}
-                <div className="bg-stone-900/40 border border-stone-850 rounded-2xl p-6 space-y-6 animate-fade-in" id="complete-report-zones-card">
-                  <div className="flex items-center gap-2.5 border-b border-stone-850 pb-3">
-                    <Brain className="w-5 h-5 text-purple-400 animate-pulse" />
-                    <h3 className="text-sm font-extrabold font-mono uppercase tracking-wider text-stone-200">
+                <div className="bg-[#0B1120]/90 border-2 border-sky-400/65 rounded-2xl p-6 space-y-6 animate-fade-in shadow-[0_0_28px_-8px_rgba(56,189,248,0.25)]" id="complete-report-zones-card">
+                  <div className="flex items-center gap-2.5 border-b border-sky-400/25 pb-3">
+                    <Brain className="w-5 h-5 text-sky-400" />
+                    <h3 className="text-lg font-serif font-semibold tracking-wide text-white">
                       {t("tabs_zones")}
                     </h3>
                   </div>
 
                   {/* Zone Progress Bars */}
-                    <div className="bg-stone-900/30 border border-stone-850 rounded-2xl p-4 sm:p-6 space-y-4" id="zone-progress-section">
+                    <div className="bg-[#070B14]/60 border border-sky-400/35 rounded-2xl p-4 sm:p-6 space-y-5" id="zone-progress-section">
                       
                       {/* Intellectual */}
                       <div className="space-y-2" id="report-zone-intellectual-block">
                         <div className="flex justify-between items-center text-xs">
-                          <span className="font-bold flex items-center gap-1.5 text-purple-300 text-[10px] sm:text-xs">
+                          <span className="font-semibold flex items-center gap-1.5 text-sky-300 text-xs">
                             <Brain className="w-4 h-4" />
                             <span>{t("zone_intellectual_label")}</span>
                           </span>
-                          <span className="font-mono text-stone-300">
+                          <span className="font-mono tabular-nums text-sky-50 font-semibold">
                             {zoneScores.intellectual.score}% {language === "fr" ? "de force" : language === "en" ? "strength" : "de fuerza"}
                           </span>
                         </div>
-                        <div className="h-2 bg-stone-950 rounded-full overflow-hidden border border-stone-850">
+                        <div className="h-2 bg-slate-900 rounded-full overflow-hidden border border-white/[0.06]">
                           <div 
-                            className="h-full rounded-full bg-gradient-to-r from-purple-600 to-purple-400 transition-all duration-1000" 
+                            className="h-full rounded-full bg-gradient-to-r from-sky-500 to-cyan-300 transition-all duration-1000" 
                             style={{ width: `${zoneScores.intellectual.score}%` }}
                           />
                         </div>
-                        <p className="text-xs text-stone-300 leading-relaxed pl-5 font-sans">
+                        <p className="text-xs sm:text-sm text-sky-100/90 leading-relaxed pl-5 font-sans">
                           {zoneScores.intellectual.interpretation}
                         </p>
                       </div>
 
-                      <div className="h-px bg-stone-850" />
+                      <div className="h-px bg-white/[0.07]" />
 
                       {/* Emotional */}
                       <div className="space-y-2" id="report-zone-emotional-block">
                         <div className="flex justify-between items-center text-xs">
-                          <span className="font-bold flex items-center gap-1.5 text-rose-300 text-[10px] sm:text-xs">
+                          <span className="font-semibold flex items-center gap-1.5 text-rose-300 text-xs">
                             <Heart className="w-4 h-4" />
                             <span>{t("zone_emotional_label")}</span>
                           </span>
-                          <span className="font-mono text-stone-300 font-bold">
+                          <span className="font-mono tabular-nums text-sky-50 font-semibold">
                             {zoneScores.emotional.score}% {language === "fr" ? "de force" : language === "en" ? "strength" : "de fuerza"}
                           </span>
                         </div>
-                        <div className="h-2 bg-stone-950 rounded-full overflow-hidden border border-stone-850">
+                        <div className="h-2 bg-slate-900 rounded-full overflow-hidden border border-white/[0.06]">
                           <div 
-                            className="h-full rounded-full bg-gradient-to-r from-rose-600 to-rose-400 transition-all duration-1000" 
+                            className="h-full rounded-full bg-gradient-to-r from-rose-500 to-rose-300 transition-all duration-1000" 
                             style={{ width: `${zoneScores.emotional.score}%` }}
                           />
                         </div>
-                        <p className="text-xs text-stone-300 leading-relaxed pl-5 font-sans">
+                        <p className="text-xs sm:text-sm text-sky-100/90 leading-relaxed pl-5 font-sans">
                           {zoneScores.emotional.interpretation}
                         </p>
                       </div>
 
-                      <div className="h-px bg-stone-850" />
+                      <div className="h-px bg-white/[0.07]" />
 
                       {/* Instinctive */}
                       <div className="space-y-2" id="report-zone-instinctive-block">
                         <div className="flex justify-between items-center text-xs">
-                          <span className="font-bold flex items-center gap-1.5 text-amber-300 text-[10px] sm:text-xs">
+                          <span className="font-semibold flex items-center gap-1.5 text-orange-300 text-xs">
                             <Zap className="w-4 h-4" />
                             <span>{t("zone_instinctive_label")}</span>
                           </span>
-                          <span className="font-mono text-stone-300">
+                          <span className="font-mono tabular-nums text-sky-50 font-semibold">
                             {zoneScores.instinctive.score}% {language === "fr" ? "de force" : language === "en" ? "strength" : "de fuerza"}
                           </span>
                         </div>
-                        <div className="h-2 bg-stone-950 rounded-full overflow-hidden border border-stone-850">
+                        <div className="h-2 bg-slate-900 rounded-full overflow-hidden border border-white/[0.06]">
                           <div 
-                            className="h-full rounded-full bg-gradient-to-r from-amber-600 to-amber-400 transition-all duration-1000" 
+                            className="h-full rounded-full bg-gradient-to-r from-orange-400 to-amber-300 transition-all duration-1000" 
                             style={{ width: `${zoneScores.instinctive.score}%` }}
                           />
                         </div>
-                        <p className="text-xs text-stone-300 leading-relaxed pl-5 font-sans">
+                        <p className="text-xs sm:text-sm text-sky-100/90 leading-relaxed pl-5 font-sans">
                           {zoneScores.instinctive.interpretation}
                         </p>
                       </div>
@@ -2413,15 +2746,15 @@ export default function App() {
                     </div>
 
                     {/* Dominant Summary Callout */}
-                    <div className="bg-stone-900 border border-stone-800 p-4 rounded-xl flex gap-3.5 items-center" id="dominant-zone-badge">
-                      <div className="p-3 bg-amber-500/10 border border-amber-500/20 text-amber-400 rounded-lg">
-                        <Sparkles className="w-5 h-5 animate-spin-slow" />
+                    <div className="bg-[#0D1526] border-2 border-cyan-400/50 p-4 rounded-xl flex gap-3.5 items-center" id="dominant-zone-badge">
+                      <div className="p-3 bg-[#22D3EE]/15 border border-[#22D3EE]/50 text-[#67E8F9] rounded-lg">
+                        <Sparkles className="w-5 h-5" />
                       </div>
                       <div>
-                        <h4 className="text-[10px] sm:text-xs font-mono text-stone-400 uppercase tracking-wider">
+                        <h4 className="text-[10px] sm:text-xs font-mono text-sky-200/75 uppercase tracking-wider">
                           {t("dominant_decision_label")}
                         </h4>
-                        <p className="text-sm font-extrabold text-stone-200 capitalize">
+                        <p className="text-base font-serif font-semibold text-white capitalize">
                           {highestZone === "intellectual" 
                             ? t("dominant_sec_intellectual") 
                             : highestZone === "emotional" 
@@ -2434,39 +2767,39 @@ export default function App() {
                   </div>
 
                   {/* 3. Receptores Faciales y Simetría Section */}
-                  <div className="bg-stone-900/40 border border-stone-850 rounded-2xl p-6 space-y-6 animate-fade-in" id="complete-report-features-card">
-                    <div className="flex items-center gap-2.5 border-b border-stone-850 pb-3">
-                      <Eye className="w-5 h-5 text-rose-400 animate-pulse" />
-                      <h3 className="text-sm font-extrabold font-mono uppercase tracking-wider text-stone-200">
+                  <div className="bg-[#0B1120]/90 border-2 border-teal-400/65 rounded-2xl p-6 space-y-6 animate-fade-in shadow-[0_0_28px_-8px_rgba(45,212,191,0.25)]" id="complete-report-features-card">
+                    <div className="flex items-center gap-2.5 border-b border-teal-400/25 pb-3">
+                      <Eye className="w-5 h-5 text-teal-400" />
+                      <h3 className="text-lg font-serif font-semibold tracking-wide text-white">
                         {t("tabs_features")}
                       </h3>
                     </div>
                     
                     {/* FACIAL SYMMETRY METERS PANEL */}
                     {symmetryData && (
-                      <div className="bg-gradient-to-br from-stone-900/50 to-stone-950/60 border border-stone-850 p-5 rounded-2xl space-y-5" id="symmetry-score-panel">
+                      <div className="bg-gradient-to-br from-[#0F172A]/85 to-[#070B14]/90 border border-teal-400/45 p-5 rounded-2xl space-y-5" id="symmetry-score-panel">
                         <div className="flex flex-col md:flex-row gap-5 items-center justify-between">
                           <div className="space-y-1.5 flex-1 text-left">
                             <div className="flex items-center gap-2">
-                              <GitCompare className="w-4 h-4 text-emerald-400" />
-                              <h3 className="text-sm font-extrabold font-mono uppercase tracking-wider text-emerald-300">
+                              <GitCompare className="w-4 h-4 text-teal-400" />
+                              <h3 className="text-sm font-bold font-mono uppercase tracking-wider text-teal-300">
                                 {symmetryTranslations[language].symmetryTitle}
                               </h3>
                             </div>
-                            <p className="text-xs text-stone-400 leading-relaxed font-sans max-w-xl">
+                            <p className="text-xs text-sky-100/90 leading-relaxed font-sans max-w-xl">
                               {symmetryTranslations[language].symmetryDesc}
                             </p>
                           </div>
                           
                           {/* Circle overall meter */}
-                          <div className="flex items-center gap-4 bg-stone-950/40 px-4 py-3 border border-stone-850 rounded-xl" id="symmetry-radial-summary">
+                          <div className="flex items-center gap-4 bg-[#070B14]/80 px-4 py-3 border-2 border-teal-400/55 rounded-xl" id="symmetry-radial-summary">
                             <div className="relative w-14 h-14 flex items-center justify-center">
                               <svg className="absolute w-full h-full transform -rotate-90">
                                 <circle
                                   cx="28"
                                   cy="28"
                                   r="24"
-                                  className="stroke-stone-850"
+                                  className="stroke-slate-800"
                                   strokeWidth="4"
                                   fill="transparent"
                                 />
@@ -2474,7 +2807,7 @@ export default function App() {
                                   cx="28"
                                   cy="28"
                                   r="24"
-                                  className="stroke-emerald-400 transition-all duration-1000"
+                                  className="stroke-teal-400 transition-all duration-1000"
                                   strokeWidth="4.5"
                                   fill="transparent"
                                   strokeDasharray={`${2 * Math.PI * 24}`}
@@ -2482,15 +2815,15 @@ export default function App() {
                                   strokeLinecap="round"
                                 />
                               </svg>
-                              <span className="text-base font-black font-mono text-emerald-300">
+                              <span className="text-sm font-bold font-mono tabular-nums text-teal-300">
                                 {symmetryData.overallSymmetry}%
                               </span>
                             </div>
                             <div className="text-left space-y-0.5">
-                              <span className="text-[9px] font-mono text-stone-500 uppercase tracking-widest block">
+                              <span className="text-[9px] font-mono text-sky-200/75 uppercase tracking-widest block">
                                 {symmetryTranslations[language].overallScore}
                               </span>
-                              <span className="text-xs font-extrabold text-stone-200">
+                              <span className="text-xs font-semibold text-white">
                                 {symmetryData.overallSymmetry >= 90
                                   ? symmetryTranslations[language].excellentHarmony
                                   : symmetryTranslations[language].dynamicAdaptability}
@@ -2579,8 +2912,8 @@ export default function App() {
                                 cx={cx}
                                 cy={cy}
                                 r={4.5}
-                                fill="#10b981"
-                                stroke="#0c0a09"
+                                fill="#2DD4BF"
+                                stroke="#070B14"
                                 strokeWidth={2}
                                 initial={{ opacity: 0, scale: 0 }}
                                 animate={{ opacity: 1, scale: 1 }}
@@ -2601,7 +2934,7 @@ export default function App() {
                                 slope: 0,
                                 title: trendTranslations[language].initial,
                                 desc: trendTranslations[language].initialDesc,
-                                colorClass: "text-stone-400 border-stone-850 bg-stone-900/10",
+                                colorClass: "text-sky-100/90 border-white/[0.08] bg-[#070B14]/45",
                                 isAlert: false,
                                 dropPercentStr: ""
                               };
@@ -2618,18 +2951,18 @@ export default function App() {
                             let status = "stable";
                             let title = trendTranslations[language].stable;
                             let desc = trendTranslations[language].stableDesc;
-                            let colorClass = "text-blue-300 border-blue-950/20 bg-blue-500/5 hover:border-blue-500/20";
+                            let colorClass = "text-sky-300 border-sky-400/20 bg-sky-500/5 hover:border-sky-400/35";
 
                             if (slope > 0.1) {
                               status = "improving";
                               title = trendTranslations[language].improving;
                               desc = trendTranslations[language].improvingDesc;
-                              colorClass = "text-emerald-300 border-emerald-950/20 bg-emerald-500/5 hover:border-emerald-500/20";
+                              colorClass = "text-teal-300 border-teal-400/20 bg-teal-500/5 hover:border-teal-400/35";
                             } else if (slope < -0.1) {
                               status = "declining";
                               title = trendTranslations[language].declining;
                               desc = trendTranslations[language].decliningDesc;
-                              colorClass = "text-amber-400 border-amber-955/20 bg-amber-500/5 hover:border-amber-500/20";
+                              colorClass = "text-[#22D3EE] border-[#22D3EE]/25 bg-[#22D3EE]/5 hover:border-[#22D3EE]/40";
                             }
 
                             const latestScore = calculateOverallSymmetryForReport(scansList[0].report);
@@ -2663,12 +2996,12 @@ export default function App() {
                             <div className="space-y-4" id="symmetry-history-render-block">
                               
                               {/* Recharts LineChart container */}
-                              <div className="bg-stone-950/40 p-4 border border-stone-850 rounded-xl space-y-3 text-left" id="symmetry-history-chart-wrapper">
+                              <div className="bg-[#070B14]/65 p-4 border border-cyan-400/40 rounded-xl space-y-3 text-left" id="symmetry-history-chart-wrapper">
                                 <div className="flex justify-between items-center">
-                                  <span className="text-[10px] font-mono text-stone-400 uppercase tracking-widest font-bold">
+                                  <span className="text-[10px] font-mono text-sky-200/75 uppercase tracking-widest font-semibold">
                                     {language === "fr" ? "ÉVOLUTION DE LA SYMÉTRIE" : language === "en" ? "SYMMETRY EVOLUTION TRACKER" : "HISTORIAL DE SIMETRÍA"}
                                   </span>
-                                  <span className="text-[9px] font-mono text-stone-500">
+                                  <span className="text-[9px] font-mono text-sky-200/75 tabular-nums">
                                     {scansList.length} {scansList.length === 1 ? (language === "es" ? "sesión" : "session") : (language === "es" ? "sesiones" : "sessions")}
                                   </span>
                                 </div>
@@ -2676,43 +3009,43 @@ export default function App() {
                                 <div className="h-44 w-full" id="symmetry-recharts-container">
                                   <ResponsiveContainer width="100%" height="100%">
                                     <LineChart data={finalChartData} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
-                                      <CartesianGrid strokeDasharray="3 3" stroke="#1c1917" vertical={false} />
+                                      <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" vertical={false} />
                                       <XAxis 
                                         dataKey="dateStr" 
-                                        stroke="#57534e" 
+                                        stroke="#64748B" 
                                         fontSize={9} 
                                         tickLine={false} 
                                         axisLine={false}
                                         dy={10}
-                                        fontFamily="monospace"
+                                        fontFamily="IBM Plex Mono, monospace"
                                       />
                                       <YAxis 
                                         domain={[50, 100]} 
-                                        stroke="#57534e" 
+                                        stroke="#64748B" 
                                         fontSize={9} 
                                         tickLine={false} 
                                         axisLine={false}
                                         dx={-5}
-                                        fontFamily="monospace"
+                                        fontFamily="IBM Plex Mono, monospace"
                                       />
                                       <Tooltip
                                         contentStyle={{ 
-                                          backgroundColor: "rgba(12, 10, 9, 0.95)", 
-                                          borderColor: "#292524", 
+                                          backgroundColor: "rgba(11, 17, 32, 0.96)", 
+                                          borderColor: "rgba(34, 211, 238, 0.45)", 
                                           borderRadius: "12px",
                                           fontSize: "11px",
-                                          color: "#f5f5f4"
+                                          color: "#F8FAFC"
                                         }}
-                                        labelClassName="font-mono text-[10px] text-stone-400 font-bold"
+                                        labelClassName="font-mono text-[10px] text-sky-200/75 font-bold"
                                       />
                                       <Line
                                         type="monotone"
                                         dataKey="symmetry"
-                                        stroke="#10b981"
+                                        stroke="#2DD4BF"
                                         strokeWidth={3}
                                         connectNulls
                                         dot={<CustomDot />}
-                                        activeDot={{ r: 6, fill: "#fbbf24", stroke: "#0c0a09", strokeWidth: 2 }}
+                                        activeDot={{ r: 6, fill: "#22D3EE", stroke: "#070B14", strokeWidth: 2 }}
                                         isAnimationActive={true}
                                         animationDuration={1200}
                                       />
@@ -2720,12 +3053,12 @@ export default function App() {
                                         <Line
                                           type="monotone"
                                           dataKey="forecastSymmetry"
-                                          stroke="#fbbf24"
+                                          stroke="#22D3EE"
                                           strokeWidth={2.5}
                                           strokeDasharray="4 4"
                                           connectNulls
-                                          dot={{ r: 3.5, fill: "#fbbf24", stroke: "#0c0a09", strokeWidth: 1.5 }}
-                                          activeDot={{ r: 5, fill: "#fbbf24" }}
+                                          dot={{ r: 3.5, fill: "#22D3EE", stroke: "#070B14", strokeWidth: 1.5 }}
+                                          activeDot={{ r: 5, fill: "#22D3EE" }}
                                           isAnimationActive={true}
                                           animationDuration={1000}
                                         />
@@ -2743,41 +3076,41 @@ export default function App() {
                                   animate={{ opacity: 1, y: 0, scale: 1 }}
                                   exit={{ opacity: 0, y: -12, scale: 0.98 }}
                                   transition={{ duration: 0.3, ease: "easeOut" }}
-                                  whileHover={{ scale: 1.01, translateY: -1, boxShadow: "0 4px 20px -2px rgba(16, 185, 129, 0.05)" }}
+                                  whileHover={{ scale: 1.01, translateY: -1, boxShadow: "0 4px 20px -2px rgba(45, 212, 191, 0.08)" }}
                                   className={`p-4 border rounded-xl flex items-start gap-3.5 text-left transition-all duration-300 cursor-default ${trendInfo.colorClass}`}
                                   id="symmetry-trend-card"
                                 >
-                                  <div className="p-2 rounded-lg bg-stone-900 border border-stone-850 flex items-center justify-center mt-0.5 shrink-0">
+                                  <div className="p-2 rounded-lg bg-[#0B1120] border border-cyan-400/35 flex items-center justify-center mt-0.5 shrink-0">
                                     {trendInfo.status === "improving" ? (
-                                      <span className="text-emerald-400 font-bold text-xs animate-bounce">▲</span>
+                                      <span className="text-teal-400 font-bold text-xs">▲</span>
                                     ) : trendInfo.status === "declining" ? (
-                                      <span className="text-amber-400 font-bold text-xs animate-pulse">▼</span>
+                                      <span className="text-[#22D3EE] font-bold text-xs">▼</span>
                                     ) : trendInfo.status === "stable" ? (
-                                      <span className="text-blue-400 font-bold text-sm leading-none">&mdash;</span>
+                                      <span className="text-sky-400 font-bold text-sm leading-none">&mdash;</span>
                                     ) : (
-                                      <span className="text-stone-400 font-bold text-[10px] opacity-60">●</span>
+                                      <span className="text-sky-200/75 font-bold text-[10px] opacity-70">●</span>
                                     )}
                                   </div>
                                   <div className="space-y-1.5 w-full">
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                       <div className="flex items-center gap-2">
-                                        <h4 className="text-xs font-extrabold uppercase tracking-wider font-mono">
+                                        <h4 className="text-xs font-bold uppercase tracking-wider font-mono">
                                           {trendInfo.title}
                                         </h4>
                                         {trendInfo.status !== "initial" && (
-                                          <span className="text-[9px] font-mono text-stone-500">
+                                          <span className="text-[9px] font-mono text-sky-200/75 tabular-nums">
                                             ({trendInfo.slope > 0 ? "+" : ""}{trendInfo.slope.toFixed(2)})
                                           </span>
                                         )}
                                       </div>
                                       
                                       {trendInfo.isAlert && (
-                                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[9px] font-extrabold tracking-wider bg-rose-500/15 border border-rose-500/35 text-rose-400 animate-pulse font-mono shrink-0" id="symmetry-trend-alert-badge">
+                                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[9px] font-bold tracking-wider bg-rose-500/15 border border-rose-500/35 text-rose-300 font-mono shrink-0" id="symmetry-trend-alert-badge">
                                           ⚠️ {language === "es" ? "ALERTA: DESCENSO DEL" : language === "fr" ? "ALERTE: BAISSE DE" : "ALERT: DROP OF"} {trendInfo.dropPercentStr}%
                                         </span>
                                       )}
                                     </div>
-                                    <p className="text-xs text-stone-300 leading-normal font-sans">
+                                    <p className="text-xs text-sky-100/90 leading-normal font-sans">
                                       {trendInfo.desc}
                                     </p>
                                   </div>
@@ -2786,14 +3119,14 @@ export default function App() {
 
                               {/* Visual toggle switch for overlaying mirror guide */}
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" id="symmetry-controls-grid">
-                                <div className="flex items-center justify-between bg-stone-950/20 p-3 border border-stone-850/60 rounded-xl" id="mirror-guide-toggle-row">
+                                <div className="flex items-center justify-between bg-[#070B14]/55 p-3 border border-cyan-400/40 rounded-xl" id="mirror-guide-toggle-row">
                                   <div className="flex items-center gap-2.5">
-                                    <Eye className="w-4 h-4 text-amber-400 shrink-0" />
+                                    <Eye className="w-4 h-4 text-[#22D3EE] shrink-0" />
                                     <div className="text-left w-full">
-                                      <span className="text-xs font-extrabold text-stone-200 block">
+                                      <span className="text-xs font-bold text-white block">
                                         {language === "fr" ? "GUIDE DE MIROIR" : language === "en" ? "MIRROR GUIDE" : "GUÍA ESPEJO"}
                                       </span>
-                                      <span className="text-[10px] text-stone-400 leading-tight block">
+                                      <span className="text-[10px] text-sky-200/75 leading-tight block">
                                         {language === "fr" ? "Vérifier l'alignement horizontal" : language === "en" ? "Inspect horizontal symmetry alignment" : "Inspecciona simetría física horizontal"}
                                       </span>
                                     </div>
@@ -2802,28 +3135,28 @@ export default function App() {
                                   <button
                                     onClick={() => setShowMirrorGuide(!showMirrorGuide)}
                                     className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                                      showMirrorGuide ? "bg-amber-500" : "bg-stone-800"
+                                      showMirrorGuide ? "bg-[#22D3EE]" : "bg-slate-800"
                                     }`}
                                     id="mirror-guide-toggle"
                                     type="button"
                                     title="Toggle Mirror Guide"
                                   >
                                     <span
-                                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-stone-950 shadow ring-0 transition duration-200 ease-in-out ${
+                                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-[#070B14] shadow ring-0 transition duration-200 ease-in-out ${
                                         showMirrorGuide ? "translate-x-5" : "translate-x-0"
                                       }`}
                                     />
                                   </button>
                                 </div>
 
-                                <div className="flex items-center justify-between bg-stone-950/20 p-3 border border-stone-850/60 rounded-xl" id="symmetry-forecast-toggle-row">
+                                <div className="flex items-center justify-between bg-[#070B14]/55 p-3 border border-teal-400/40 rounded-xl" id="symmetry-forecast-toggle-row">
                                   <div className="flex items-center gap-2.5 font-sans">
-                                    <TrendingUp className="w-4 h-4 text-emerald-400 shrink-0" />
+                                    <TrendingUp className="w-4 h-4 text-teal-400 shrink-0" />
                                     <div className="text-left w-full">
-                                      <span className="text-xs font-extrabold text-stone-200 block">
+                                      <span className="text-xs font-bold text-white block">
                                         {language === "fr" ? "PRÉVISION DE TENDANCE" : language === "en" ? "TREND FORECAST" : "PRONÓSTICO DE TENDENCIA"}
                                       </span>
-                                      <span className="text-[10px] text-stone-400 leading-tight block">
+                                      <span className="text-[10px] text-sky-200/75 leading-tight block">
                                         {language === "fr" ? "Projeter les 3 prochaines séances" : language === "en" ? "Project next 3 sessions" : "Proyecta próximas 3 sesiones"}
                                       </span>
                                     </div>
@@ -2833,14 +3166,14 @@ export default function App() {
                                     onClick={() => setShowForecast(!showForecast)}
                                     disabled={scansList.length < 2}
                                     className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none disabled:opacity-30 disabled:cursor-not-allowed ${
-                                      showForecast ? "bg-emerald-500" : "bg-stone-800"
+                                      showForecast ? "bg-teal-400" : "bg-slate-800"
                                     }`}
                                     id="symmetry-forecast-toggle"
                                     type="button"
                                     title="Toggle Symmetry Forecast"
                                   >
                                     <span
-                                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-stone-950 shadow ring-0 transition duration-200 ease-in-out ${
+                                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-[#070B14] shadow ring-0 transition duration-200 ease-in-out ${
                                         showForecast ? "translate-x-5" : "translate-x-0"
                                       }`}
                                     />
@@ -2858,38 +3191,38 @@ export default function App() {
                             {
                               label: symmetryTranslations[language].foreheadSymmetry,
                               score: symmetryData.details.forehead,
-                              color: "from-purple-600 to-purple-400",
-                              textStyle: "text-purple-300"
+                              color: "from-sky-500 to-cyan-300",
+                              textStyle: "text-sky-300"
                             },
                             {
                               label: symmetryTranslations[language].eyesSymmetry,
                               score: symmetryData.details.eyes,
-                              color: "from-blue-600 to-blue-400",
+                              color: "from-blue-500 to-sky-400",
                               textStyle: "text-blue-300"
                             },
                             {
                               label: symmetryTranslations[language].cheekbonesSymmetry,
                               score: symmetryData.details.cheekbones,
-                              color: "from-teal-600 to-teal-400",
+                              color: "from-teal-500 to-teal-300",
                               textStyle: "text-teal-300"
                             },
                             {
                               label: symmetryTranslations[language].mouthSymmetry,
                               score: symmetryData.details.mouth,
-                              color: "from-amber-600 to-amber-400",
-                              textStyle: "text-amber-300"
+                              color: "from-orange-400 to-amber-300",
+                              textStyle: "text-orange-300"
                             }
                           ].map((item, index) => (
-                            <div key={index} className="bg-stone-950/50 border border-stone-850 p-3 rounded-xl space-y-2">
-                              <span className="text-[10px] font-bold text-stone-300 block text-left truncate">{item.label}</span>
-                              <div className="flex justify-between items-center text-[11px] font-mono">
-                                <span className="text-stone-500">Symmetry</span>
+                            <div key={index} className="bg-[#070B14]/70 border border-sky-400/40 p-3 rounded-xl space-y-2">
+                              <span className="text-[10px] font-semibold text-sky-50 block text-left truncate">{item.label}</span>
+                              <div className="flex justify-between items-center text-[11px] font-mono tabular-nums">
+                                <span className="text-sky-200/75">Symmetry</span>
                                 <span className={`font-bold ${item.textStyle}`}>{item.score.overall}%</span>
                               </div>
-                              <div className="h-1 bg-stone-900 rounded-full overflow-hidden">
+                              <div className="h-1 bg-slate-900 rounded-full overflow-hidden">
                                 <div className={`h-full rounded-full bg-gradient-to-r ${item.color}`} style={{ width: `${item.score.overall}%` }} />
                               </div>
-                              <div className="flex justify-between text-[8.5px] font-mono text-stone-500 pt-0.5">
+                              <div className="flex justify-between text-[9px] font-mono tabular-nums text-sky-200/75 pt-0.5">
                                 <span>V: {item.score.vertical}%</span>
                                 <span>H: {item.score.horizontal}%</span>
                               </div>
@@ -2898,11 +3231,11 @@ export default function App() {
                         </div>
 
                         {/* Morphopsychological Symmetry Reading Description */}
-                        <div className="bg-stone-950/40 p-3 border border-stone-850 rounded-xl space-y-1 text-left" id="symmetry-interpretation-card">
-                          <span className="text-[9px] font-mono text-emerald-400 uppercase tracking-widest block">
+                        <div className="bg-[#070B14]/65 p-3.5 border border-teal-400/40 rounded-xl space-y-1 text-left" id="symmetry-interpretation-card">
+                          <span className="text-[9px] font-mono text-teal-400 uppercase tracking-widest block">
                             {language === "fr" ? "LECTURE DE HARMONIE" : language === "en" ? "HARMONY DECODING" : "LECTURA DE ARMONÍA"}
                           </span>
-                          <p className="text-xs text-stone-300 leading-relaxed font-sans">
+                          <p className="text-xs text-sky-100/90 leading-relaxed font-sans">
                             {symmetryData.overallSymmetry >= 90
                               ? symmetryTranslations[language].highSymmetryText
                               : symmetryTranslations[language].lowSymmetryText}
@@ -2914,45 +3247,45 @@ export default function App() {
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4" id="receivers-grid-cards">
                       
                       {/* Eyes Receiver Card */}
-                      <div className="bg-stone-900/30 border border-stone-850 p-4 rounded-xl space-y-2.5" id="receiver-eyes-card">
-                        <span className="text-[9px] font-mono text-purple-400 uppercase tracking-widest block">{t("eyes_tag")}</span>
-                        <h4 className="text-xs font-bold text-stone-100 flex items-center gap-1.5">
-                          <span className="w-1.5 h-2.5 bg-purple-500 rounded-sm" />
+                      <div className="bg-[#070B14]/65 border-2 border-sky-400/55 p-4 rounded-xl space-y-2.5" id="receiver-eyes-card">
+                        <span className="text-[9px] font-mono text-sky-400 uppercase tracking-widest block">{t("eyes_tag")}</span>
+                        <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
+                          <span className="w-1.5 h-2.5 bg-sky-400 rounded-sm" />
                           <span>{t("receiver_eyes_title")}{activeReport.features.eyes.style}</span>
                         </h4>
-                        <p className="text-xs text-stone-300 leading-relaxed font-sans">
+                        <p className="text-xs text-sky-100/90 leading-relaxed font-sans">
                           {activeReport.features.eyes.interpretation}
                         </p>
                       </div>
 
                       {/* Nose Receiver Card */}
-                      <div className="bg-stone-900/30 border border-stone-850 p-4 rounded-xl space-y-2.5" id="receiver-nose-card">
+                      <div className="bg-[#070B14]/65 border-2 border-rose-400/55 p-4 rounded-xl space-y-2.5" id="receiver-nose-card">
                         <span className="text-[9px] font-mono text-rose-400 uppercase tracking-widest block">{t("nose_tag")}</span>
-                        <h4 className="text-xs font-bold text-stone-100 flex items-center gap-1.5">
-                          <span className="w-1.5 h-2.5 bg-rose-500 rounded-sm" />
+                        <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
+                          <span className="w-1.5 h-2.5 bg-rose-400 rounded-sm" />
                           <span>{t("receiver_nose_title")}{activeReport.features.nose.style}</span>
                         </h4>
-                        <p className="text-xs text-stone-300 leading-relaxed font-sans">
+                        <p className="text-xs text-sky-100/90 leading-relaxed font-sans">
                           {activeReport.features.nose.interpretation}
                         </p>
                       </div>
 
                       {/* Mouth Receiver Card */}
-                      <div className="bg-stone-900/30 border border-stone-850 p-4 rounded-xl space-y-2.5" id="receiver-mouth-card">
-                        <span className="text-[9px] font-mono text-amber-400 uppercase tracking-widest block">{t("mouth_tag")}</span>
-                        <h4 className="text-xs font-bold text-stone-100 flex items-center gap-1.5">
-                          <span className="w-1.5 h-2.5 bg-amber-500 rounded-sm" />
+                      <div className="bg-[#070B14]/65 border-2 border-orange-400/55 p-4 rounded-xl space-y-2.5" id="receiver-mouth-card">
+                        <span className="text-[9px] font-mono text-orange-300 uppercase tracking-widest block">{t("mouth_tag")}</span>
+                        <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
+                          <span className="w-1.5 h-2.5 bg-orange-400 rounded-sm" />
                           <span>{t("receiver_mouth_title")}{activeReport.features.mouthAndJaw.style}</span>
                         </h4>
-                        <p className="text-xs text-stone-300 leading-relaxed font-sans">
+                        <p className="text-xs text-sky-100/90 leading-relaxed font-sans">
                           {activeReport.features.mouthAndJaw.interpretation}
                         </p>
                       </div>
 
                     </div>
 
-                    <div className="bg-stone-900/40 p-4 border border-stone-850 rounded-xl" id="receivers-law-disclaimer">
-                      <p className="text-xs text-stone-400 leading-relaxed font-sans">
+                    <div className="bg-[#070B14]/60 p-4 border border-teal-400/35 rounded-xl" id="receivers-law-disclaimer">
+                      <p className="text-xs text-sky-200/75 leading-relaxed font-sans">
                         {t("receiver_relation_text")}
                       </p>
                     </div>
@@ -2960,24 +3293,24 @@ export default function App() {
                   </div>
 
                   {/* 4. Línea Temporal Psicológica Section */}
-                  <div className="bg-stone-900/40 border border-stone-850 rounded-2xl p-6 space-y-6 animate-fade-in" id="complete-report-timeline-card">
-                    <div className="flex items-center gap-2.5 border-b border-stone-850 pb-3">
-                      <Compass className="w-5 h-5 text-emerald-400 animate-spin-slow" />
-                      <h3 className="text-sm font-extrabold font-mono uppercase tracking-wider text-stone-200">
+                  <div className="bg-[#0B1120]/90 border-2 border-indigo-400/60 rounded-2xl p-6 space-y-6 animate-fade-in shadow-[0_0_28px_-8px_rgba(129,140,248,0.22)]" id="complete-report-timeline-card">
+                    <div className="flex items-center gap-2.5 border-b border-indigo-400/25 pb-3">
+                      <Compass className="w-5 h-5 text-teal-400" />
+                      <h3 className="text-lg font-serif font-semibold tracking-wide text-white">
                         {t("tabs_timeline")}
                       </h3>
                     </div>
 
-                    <div className="space-y-4 relative before:absolute before:left-3 sm:before:left-4 before:top-4 before:bottom-4 before:w-px before:bg-stone-800" id="timeline-flow-list">
+                    <div className="space-y-4 relative before:absolute before:left-3 sm:before:left-4 before:top-4 before:bottom-4 before:w-px before:bg-white/10" id="timeline-flow-list">
                       
                       {/* Past item */}
                       <div className="flex gap-4 relative" id="timeline-past-item">
-                        <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-full bg-stone-950 border border-stone-800 flex items-center justify-center shrink-0 z-10">
-                          <Calendar className="w-3.5 h-3.5 text-stone-400" />
+                        <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-full bg-[#070B14] border-2 border-sky-400/50 flex items-center justify-center shrink-0 z-10">
+                          <Calendar className="w-3.5 h-3.5 text-sky-300" />
                         </div>
-                        <div className="bg-stone-900/30 border border-stone-850 p-4 rounded-xl flex-1 space-y-1">
-                          <span className="text-[9px] font-mono text-stone-400 font-bold block uppercase tracking-wider">{t("timeline_past_title")}</span>
-                          <p className="text-xs text-stone-300 leading-relaxed">
+                        <div className="bg-[#070B14]/65 border border-sky-400/40 p-4 rounded-xl flex-1 space-y-1">
+                          <span className="text-[10px] font-mono text-sky-300 font-semibold block uppercase tracking-wider">{t("timeline_past_title")}</span>
+                          <p className="text-xs sm:text-sm text-sky-100/90 leading-relaxed">
                             {activeReport.pastIns}
                           </p>
                         </div>
@@ -2985,12 +3318,12 @@ export default function App() {
 
                       {/* Present item */}
                       <div className="flex gap-4 relative" id="timeline-present-item">
-                        <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-full bg-stone-950 border border-stone-800 flex items-center justify-center shrink-0 z-10">
-                          <Clock className="w-3.5 h-3.5 text-amber-400" />
+                        <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-full bg-[#070B14] border-2 border-[#22D3EE]/60 flex items-center justify-center shrink-0 z-10">
+                          <Clock className="w-3.5 h-3.5 text-[#22D3EE]" />
                         </div>
-                        <div className="bg-stone-900/30 border border-stone-850 p-4 rounded-xl flex-1 space-y-1">
-                          <span className="text-[9px] font-mono text-amber-400 font-bold block uppercase tracking-wider animate-pulse">{t("timeline_present_title")}</span>
-                          <p className="text-xs text-stone-300 leading-relaxed">
+                        <div className="bg-[#070B14]/65 border border-[#22D3EE]/50 p-4 rounded-xl flex-1 space-y-1">
+                          <span className="text-[10px] font-mono text-[#67E8F9] font-semibold block uppercase tracking-wider">{t("timeline_present_title")}</span>
+                          <p className="text-xs sm:text-sm text-sky-100/90 leading-relaxed">
                             {activeReport.presentIns}
                           </p>
                         </div>
@@ -2998,12 +3331,12 @@ export default function App() {
 
                       {/* Future item */}
                       <div className="flex gap-4 relative" id="timeline-future-item">
-                        <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-full bg-stone-950 border border-stone-850 flex items-center justify-center shrink-0 z-10">
-                          <Compass className="w-3.5 h-3.5 text-emerald-400" />
+                        <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-full bg-[#070B14] border-2 border-teal-400/60 flex items-center justify-center shrink-0 z-10">
+                          <Compass className="w-3.5 h-3.5 text-teal-400" />
                         </div>
-                        <div className="bg-stone-900/30 border border-stone-850 p-4 rounded-xl flex-1 space-y-1">
-                          <span className="text-[9px] font-mono text-emerald-400 font-bold block uppercase tracking-wider">{t("timeline_future_title")}</span>
-                          <p className="text-xs text-stone-300 leading-relaxed">
+                        <div className="bg-[#070B14]/65 border border-teal-400/50 p-4 rounded-xl flex-1 space-y-1">
+                          <span className="text-[10px] font-mono text-teal-300 font-semibold block uppercase tracking-wider">{t("timeline_future_title")}</span>
+                          <p className="text-xs sm:text-sm text-sky-100/90 leading-relaxed">
                             {activeReport.futureIns}
                           </p>
                         </div>
@@ -3016,15 +3349,15 @@ export default function App() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6" id="strengths-weaknesses-container">
               
               {/* Strengths card */}
-              <div className="bg-stone-900/30 border border-stone-850 p-4 rounded-2xl space-y-3" id="strengths-card">
-                <h4 className="text-xs font-mono text-emerald-400 uppercase tracking-widest font-black flex items-center gap-1.5">
+              <div className="bg-[#0B1120]/90 border-2 border-emerald-400/60 p-5 rounded-2xl space-y-3 shadow-[0_0_24px_-6px_rgba(52,211,153,0.22)]" id="strengths-card">
+                <h4 className="text-xs font-mono text-emerald-300 uppercase tracking-widest font-bold flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4" />
                   <span>{t("strengths_title")}</span>
                 </h4>
                 <ul className="space-y-2.5" id="strengths-list-ul">
                   {activeReport.strengths.map((str, i) => (
-                    <li key={`str-${i}`} className="text-xs text-stone-300 flex items-start gap-2.5 leading-normal">
-                      <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full shrink-0 mt-1.5" />
+                    <li key={`str-${i}`} className="text-xs sm:text-sm text-sky-100/90 flex items-start gap-2.5 leading-relaxed">
+                      <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full shrink-0 mt-2" />
                       <span>{str}</span>
                     </li>
                   ))}
@@ -3032,15 +3365,15 @@ export default function App() {
               </div>
 
               {/* Growth areas card */}
-              <div className="bg-stone-900/30 border border-stone-850 p-4 rounded-2xl space-y-3" id="growth-areas-card">
-                <h4 className="text-xs font-mono text-amber-400 uppercase tracking-widest font-black flex items-center gap-1.5">
+              <div className="bg-[#0B1120]/90 border-2 border-orange-400/60 p-5 rounded-2xl space-y-3 shadow-[0_0_24px_-6px_rgba(251,146,60,0.22)]" id="growth-areas-card">
+                <h4 className="text-xs font-mono text-orange-300 uppercase tracking-widest font-bold flex items-center gap-1.5">
                   <AlertCircle className="w-4 h-4" />
                   <span>{t("growth_areas_title")}</span>
                 </h4>
                 <ul className="space-y-2.5" id="growth-list-ul">
                   {activeReport.growthAreas.map((gro, i) => (
-                    <li key={`gro-${i}`} className="text-xs text-stone-300 flex items-start gap-2.5 leading-normal">
-                      <span className="w-1.5 h-1.5 bg-amber-400 rounded-full shrink-0 mt-1.5" />
+                    <li key={`gro-${i}`} className="text-xs sm:text-sm text-sky-100/90 flex items-start gap-2.5 leading-relaxed">
+                      <span className="w-1.5 h-1.5 bg-orange-400 rounded-full shrink-0 mt-2" />
                       <span>{gro}</span>
                     </li>
                   ))}
@@ -3050,78 +3383,194 @@ export default function App() {
             </div>
           </div>
         ) : (
-          <div className="bg-stone-900/30 border border-stone-850 rounded-2xl p-6 sm:p-8 space-y-6 animate-fade-in" id="welcome-intro-card">
-            <div className="space-y-2 border-b border-stone-850 pb-4">
-              <span className="text-[9px] font-mono text-amber-300 bg-amber-500/10 px-2.5 py-1 rounded-full border border-amber-500/15 uppercase font-black tracking-widest inline-block">
-                {language === "fr" ? "GUIDE DE L'EXAMEN" : language === "en" ? "BIOPORTRAIT SCANNER" : "GUÍA DEL ESCÁNER MORFOPSICOLÓGICO"}
-              </span>
-              <h3 className="text-xl font-extrabold text-stone-100 font-sans tracking-tight">
-                {language === "fr" 
-                  ? "Prêt à Découvrir Votre Structure ?" 
-                  : language === "en" 
-                    ? "Ready to Reveal Your Profile?" 
-                    : "Descubre el temperamento de tu estructura facial"}
-              </h3>
-              <p className="text-xs text-stone-400 font-sans leading-relaxed">
-                {language === "fr"
-                  ? "La morphopsychologie de Corman décode les forces internes en analysant l'équilibre des trois étages faciaux. Saisissez ou chargez une photo de face pour tracer votre biome tri-frontal."
-                  : language === "en"
-                    ? "Corman's morphopsychology decodes internal drives by analyzing the balance of the three facial zones. Capture or upload a front-facing face to generate your biometric report."
-                    : "La morfopsicología de Louis Corman analiza las proporciones de las tres zonas faciales para determinar las inclinaciones naturales del temperamento, la toma de decisiones y el flujo vital."}
-              </p>
+          <div className="bg-gradient-to-br from-[#0E162B]/95 via-[#0B1120]/95 to-[#070B14] border-2 border-cyan-400/65 rounded-3xl p-5 sm:p-7 space-y-6 animate-fade-in shadow-[0_0_32px_-8px_rgba(34,211,238,0.28)]" id="welcome-intro-card">
+            {/* Instant Playable Archetype Portrait Gallery */}
+            <div className="space-y-3" id="demo-archetypes-gallery">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-mono font-semibold text-amber-300 tracking-wide">
+                    {language === "es" ? "Inspiración Instantánea" : language === "fr" ? "Exploration Instantanée" : "Instant Exploration"}
+                  </p>
+                  <h3 className="text-xl sm:text-2xl font-bold text-white font-serif tracking-tight">
+                    {language === "fr"
+                      ? "Testez un archétype en 1 clic"
+                      : language === "en"
+                        ? "Test a facial archetype in 1 click"
+                        : "Prueba un arquetipo facial en 1 clic"}
+                  </h3>
+                </div>
+                <span className="text-xs text-sky-200/80 font-sans">
+                  {language === "es" ? "Toca un retrato para abrir su mapa" : language === "fr" ? "Touchez un portrait" : "Tap any portrait"}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {(demoProfiles[language] || demoProfiles["es"]).map((profile, idx) => {
+                  const accentBorders = [
+                    "border-cyan-400/65 hover:border-cyan-300 shadow-[0_0_20px_-6px_rgba(34,211,238,0.35)]",
+                    "border-amber-400/65 hover:border-amber-300 shadow-[0_0_20px_-6px_rgba(251,191,36,0.35)]",
+                    "border-rose-400/65 hover:border-rose-300 shadow-[0_0_20px_-6px_rgba(251,113,133,0.35)]",
+                    "border-emerald-400/65 hover:border-emerald-300 shadow-[0_0_20px_-6px_rgba(52,211,153,0.35)]"
+                  ];
+                  const accentText = ["text-cyan-300", "text-amber-300", "text-rose-300", "text-emerald-300"];
+                  const shortName = profile.name.split(" (")[0];
+                  const subtitle = profile.mockResult.faceShape;
+                  return (
+                    <button
+                      key={profile.id}
+                      onClick={() => {
+                        setCustomReport(profile.mockResult);
+                        setImageSrc(profile.imagePlaceholder);
+                        setSelectedLandmark(null);
+                        setErrorLog(null);
+                      }}
+                      className={`group text-left rounded-2xl overflow-hidden bg-[#070B14] border-2 transition-all duration-200 hover:-translate-y-0.5 cursor-pointer ${accentBorders[idx % 4]}`}
+                      id={`archetype-card-${profile.id}`}
+                    >
+                      <div className="relative aspect-square overflow-hidden bg-slate-900">
+                        <img
+                          src={profile.imagePlaceholder}
+                          alt={profile.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-[#050811] via-[#050811]/20 to-transparent" />
+                        <div className="absolute bottom-2 left-2.5 right-2.5">
+                          <p className="font-serif font-bold text-sm text-white leading-tight truncate">{shortName}</p>
+                          <p className={`text-[11px] font-mono truncate ${accentText[idx % 4]}`}>{subtitle}</p>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4" id="intro-zones-grid">
-              <div className="bg-stone-950/40 border border-stone-850 p-4 rounded-xl space-y-2 text-center">
-                <div className="w-8 h-8 rounded-full bg-purple-500/10 border border-purple-500/20 flex items-center justify-center mx-auto text-purple-400">
-                  <Brain className="w-4 h-4" />
-                </div>
-                <h4 className="text-xs font-bold text-stone-200">{language === "fr" ? "Étage Supérieur" : language === "en" ? "Upper Floor" : "Zona Superior"}</h4>
-                <p className="text-[10px] text-stone-400 leading-normal font-sans">
-                  {language === "fr" ? "Pensée créative, concepts théoriques et raison." : language === "en" ? "Creative thinking, concepts, and abstract logic." : "Frente y sienes. Gobierna el pensamiento, la abstracción y la reflexión."}
-                </p>
+            {/* Interactive 3-Zone Visual Explorer */}
+            <div className="space-y-4 pt-2 border-t border-cyan-400/30" id="intro-folder-content">
+              <div className="flex gap-2 overflow-x-auto pb-1" id="folder-inner-tabs">
+                <button
+                  onClick={() => setIntroActiveZone("superior")}
+                  className={`flex items-center gap-2 px-4 py-2.5 min-h-[42px] text-xs font-mono rounded-xl border-2 transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 ${
+                    introActiveZone === "superior"
+                      ? "border-sky-400 text-sky-200 bg-sky-500/20 font-bold"
+                      : "border-sky-400/30 text-sky-200/80 hover:text-white hover:border-sky-400/60"
+                  }`}
+                >
+                  <Brain className="w-3.5 h-3.5 text-sky-300" />
+                  <span>{language === "fr" ? "01. Zone Cérébrale" : language === "en" ? "01. Upper Zone" : "01. Frente e Ideas"}</span>
+                </button>
+
+                <button
+                  onClick={() => setIntroActiveZone("media")}
+                  className={`flex items-center gap-2 px-4 py-2.5 min-h-[42px] text-xs font-mono rounded-xl border-2 transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 ${
+                    introActiveZone === "media"
+                      ? "border-rose-400 text-rose-200 bg-rose-500/20 font-bold"
+                      : "border-rose-400/30 text-sky-200/80 hover:text-white hover:border-rose-400/60"
+                  }`}
+                >
+                  <Heart className="w-3.5 h-3.5 text-rose-300" />
+                  <span>{language === "fr" ? "02. Zone Affective" : language === "en" ? "02. Middle Zone" : "02. Mirada y Emoción"}</span>
+                </button>
+
+                <button
+                  onClick={() => setIntroActiveZone("inferior")}
+                  className={`flex items-center gap-2 px-4 py-2.5 min-h-[42px] text-xs font-mono rounded-xl border-2 transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 ${
+                    introActiveZone === "inferior"
+                      ? "border-amber-400 text-amber-200 bg-amber-500/20 font-bold"
+                      : "border-amber-400/30 text-sky-200/80 hover:text-white hover:border-amber-400/60"
+                  }`}
+                >
+                  <Zap className="w-3.5 h-3.5 text-amber-300" />
+                  <span>{language === "fr" ? "03. Zone Active" : language === "en" ? "03. Lower Zone" : "03. Mandíbula e Impulso"}</span>
+                </button>
               </div>
 
-              <div className="bg-stone-950/40 border border-stone-850 p-4 rounded-xl space-y-2 text-center">
-                <div className="w-8 h-8 rounded-full bg-rose-500/10 border border-rose-500/20 flex items-center justify-center mx-auto text-rose-450">
-                  <Heart className="w-4 h-4" />
-                </div>
-                <h4 className="text-xs font-bold text-stone-200">{language === "fr" ? "Étage Médian" : language === "en" ? "Middle Floor" : "Zona Media"}</h4>
-                <p className="text-[10px] text-stone-400 leading-normal font-sans">
-                  {language === "fr" ? "Relations sociales, empathie et adaptabilité." : language === "en" ? "Social relations, empathy, and emotional filters." : "Pómulos y nariz. Rige la empatía, el trato social y el afecto."}
-                </p>
-              </div>
+              <div className="bg-[#070B14]/80 border-2 border-cyan-400/45 p-5 rounded-2xl min-h-[125px]" id="folder-tab-panel">
+                <AnimatePresence mode="wait">
+                  {introActiveZone === "superior" && (
+                    <motion.div
+                      key="superior"
+                      initial={{ opacity: 0, x: -5 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: 5 }}
+                      transition={{ duration: 0.2 }}
+                      className="space-y-2.5"
+                    >
+                      <span className="text-xs font-mono text-sky-300 font-semibold block">
+                        {language === "fr" ? "Pensée & Créativité" : language === "en" ? "Thought & Imagination" : "Pensamiento, Visión y Creatividad"}
+                      </span>
+                      <p className="text-xs sm:text-sm text-sky-50 leading-relaxed font-sans">
+                        {language === "fr" 
+                          ? "La hauteur du front et la largeur des tempes révèlent comment vous élaborez vos idées, anticipez les projets et transformez l'abstrait en vision." 
+                          : language === "en" 
+                            ? "Forehead height and temple modeling reveal how you generate ideas, think ahead, and turn abstract sparks into creative direction." 
+                            : "La altura de tu frente y la amplitud de las sienes revelan cómo nacen tus ideas, cómo imaginas el futuro y tu enfoque estratégico."}
+                      </p>
+                    </motion.div>
+                  )}
 
-              <div className="bg-stone-950/40 border border-stone-850 p-4 rounded-xl space-y-2 text-center">
-                <div className="w-8 h-8 rounded-full bg-amber-500/10 border border-amber-500/20 flex items-center justify-center mx-auto text-amber-400">
-                  <Zap className="w-4 h-4" />
-                </div>
-                <h4 className="text-xs font-bold text-stone-200">{language === "fr" ? "Étage Inférieur" : language === "en" ? "Lower Floor" : "Zona Inferior"}</h4>
-                <p className="text-[10px] text-stone-400 leading-normal font-sans">
-                  {language === "fr" ? "Action physique, force vitale et réalisation." : language === "en" ? "Physical action, drive, and materializing projects." : "Mandíbula y boca. Controla la ejecución, resistencia e instintos."}
-                </p>
+                  {introActiveZone === "media" && (
+                    <motion.div
+                      key="media"
+                      initial={{ opacity: 0, x: -5 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: 5 }}
+                      transition={{ duration: 0.2 }}
+                      className="space-y-2.5"
+                    >
+                      <span className="text-xs font-mono text-rose-300 font-semibold block">
+                        {language === "fr" ? "Empathie & Connexion" : language === "en" ? "Empathy & Connection" : "Afecto, Empatía y Vínculo"}
+                      </span>
+                      <p className="text-xs sm:text-sm text-sky-50 leading-relaxed font-sans">
+                        {language === "fr" 
+                          ? "Les pommettes et le nez traduisent votre ouverture sociale, votre sensibilité émotionnelle et votre manière de tisser des liens." 
+                          : language === "en" 
+                            ? "Cheekbones and nose outline express how openly you connect, feel social resonance, and balance personal warmth." 
+                            : "Tus pómulos y nariz expresan cómo te abres a los demás, tu sensibilidad afectiva y la forma en que proteges o compartes tus emociones."}
+                      </p>
+                    </motion.div>
+                  )}
+
+                  {introActiveZone === "inferior" && (
+                    <motion.div
+                      key="inferior"
+                      initial={{ opacity: 0, x: -5 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: 5 }}
+                      transition={{ duration: 0.2 }}
+                      className="space-y-2.5"
+                    >
+                      <span className="text-xs font-mono text-amber-300 font-semibold block">
+                        {language === "fr" ? "Action & Volonté" : language === "en" ? "Action & Willpower" : "Impulso, Decisión y Energía"}
+                      </span>
+                      <p className="text-xs sm:text-sm text-sky-50 leading-relaxed font-sans">
+                        {language === "fr" 
+                          ? "La mâchoire et le menton reflètent votre force de réalisation concrète, votre endurance physique et votre détermination face aux défis." 
+                          : language === "en" 
+                            ? "Jawline and chin structure reflect your practical execution power, stamina, and grit when turning ideas into action." 
+                            : "Tu mandíbula y mentón reflejan tu empuje para concretar proyectos, tu vitalidad física y tu firmeza frente a los desafíos."}
+                      </p>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
             </div>
 
-            <div className="bg-stone-950/60 p-4 rounded-xl border border-stone-850 space-y-2.5">
-              <h4 className="text-xs font-mono font-bold text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                <span>{language === "fr" ? "CONSEILS POUR UN ENREGISTREMENT" : language === "en" ? "RULES FOR OPTIMAL RESULTS" : "RECOMENDACIONES DE CAPTURA"}</span>
-              </h4>
-              <ul className="text-[11px] text-stone-400 space-y-2 font-sans">
-                <li className="flex items-center gap-2">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                  <span>{language === "fr" ? "Éclairage direct homogène" : language === "en" ? "Good homogeneous lighting in front of the face" : "Buena iluminación frontal homogénea"}</span>
-                </li>
-                <li className="flex items-center gap-2">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                  <span>{language === "fr" ? "Expresion faciale neutre (sans sourire)" : language === "en" ? "Neutral expression (please withhold smiling for correct metric bias)" : "Expresión facial neutra (por favor desactiva la sonrisa para mayor exactitud)"}</span>
-                </li>
-                <li className="flex items-center gap-2">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                  <span>{language === "fr" ? "Régler la hauteur de l'objectif sur l'axe des yeux" : language === "en" ? "Align camera strictly on eye-level axis" : "Alinea la lente exactamente a la altura de tu eje ocular"}</span>
-                </li>
-              </ul>
+            {/* Compact 3-Step Capture Tips Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs text-sky-100/90">
+              <div className="bg-[#070B14]/70 px-3.5 py-2.5 rounded-xl border border-teal-400/45 flex items-center gap-2">
+                <Eye className="w-3.5 h-3.5 text-teal-300 shrink-0" />
+                <span>{language === "fr" ? "Lumière frontale claire" : language === "en" ? "Clear front lighting" : "Luz frontal pareja"}</span>
+              </div>
+              <div className="bg-[#070B14]/70 px-3.5 py-2.5 rounded-xl border border-cyan-400/45 flex items-center gap-2">
+                <Compass className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                <span>{language === "fr" ? "Rostro de face, neutre" : language === "en" ? "Neutral front pose" : "Rostro de frente, neutro"}</span>
+              </div>
+              <div className="bg-[#070B14]/70 px-3.5 py-2.5 rounded-xl border border-rose-400/45 flex items-center gap-2">
+                <Camera className="w-3.5 h-3.5 text-rose-300 shrink-0" />
+                <span>{language === "fr" ? "Caméra niveau des yeux" : language === "en" ? "Camera at eye level" : "Cámara a la altura ocular"}</span>
+              </div>
             </div>
           </div>
         )}
@@ -3143,7 +3592,12 @@ export default function App() {
             >
               <AnalysisComparer 
                 language={language}
-                scans={scansList}
+                scans={scansList.length > 0 ? scansList : (demoProfiles[language] || demoProfiles["es"]).map((p) => ({
+                  id: p.id,
+                  name: p.name,
+                  img: p.imagePlaceholder,
+                  report: p.mockResult
+                }))}
                 customReport={customReport}
               />
             </motion.div>
@@ -3155,83 +3609,126 @@ export default function App() {
           <FacialAnalysisGuide />
         </section>
 
-        {/* Google AdSense Middle Ad Banner (takes 0px of space if inactive or collapsed) */}
-        <AdSenseBanner type="horizontal" />
-
         {/* Visitor Guestbook & Comments Section (Option 3 - Serverless Webhook) */}
         <section className="mt-12" id="guestbook-comments-section">
           <GuestbookComments language={language} />
         </section>
 
-        {/* Consolidated Site Administrator Tools Panel */}
-        <div className="mt-12 border-t border-stone-900/40 max-w-5xl mx-auto" />
-
-        <div className="mt-6 mb-10 space-y-4" id="owner-settings-consolidation">
-          <AdSenseConfigPanel />
-          <MixpanelConfigPanel />
-        </div>
-
       </main>
 
       {/* Aesthetic Site Footer */}
-      <footer className="border-t border-stone-900 bg-stone-950 text-stone-500 py-8 text-center text-xs space-y-3 mt-12" id="app-footer">
-        <p className="font-mono text-[10px] tracking-wider text-stone-400 px-4">
+      <footer className="border-t-2 border-cyan-400/50 bg-[#050810] text-sky-200/75 py-8 text-center text-xs space-y-3 mt-12" id="app-footer">
+        <p className="font-mono text-[10px] tracking-wider text-sky-200/75 px-4">
           {t("footer_text_1")}
         </p>
-        <p className="max-w-2xl mx-auto px-4 leading-relaxed">
+        <p className="max-w-2xl mx-auto px-4 leading-relaxed text-sky-200/75">
           {t("footer_text_2")}
         </p>
         
-        {/* Blinking/Pulsing Visitor Counter and Support/Sponsorship Row */}
+        {/* Real Visitor Counter & Support Row */}
         <div className="pt-2 flex flex-wrap justify-center items-center gap-2.5 max-w-lg mx-auto px-4" id="footer-badges-container">
-          {/* Visitor Badge */}
-          <div className="inline-flex items-center gap-2 px-3 py-1 bg-stone-900/40 border border-stone-850/60 rounded-full text-[10px] font-mono tracking-wider text-stone-400 shadow-md transition-all duration-300 hover:border-amber-500/20" id="visitors-counter-badge">
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-            </span>
-            <span className="text-stone-500 uppercase text-[9px] font-bold">
-              {language === "es" ? "VISITAS:" : language === "fr" ? "VISITES:" : "VISITS:"}
-            </span>
-            <span className="font-extrabold text-amber-400/90 tracking-wider animate-[pulse_1.5s_infinite]">
-              {visitorCount.toLocaleString()}
-            </span>
-            <span className="text-[8px] text-emerald-500 font-extrabold tracking-tighter opacity-80 animate-pulse bg-emerald-950/40 px-1 rounded">
-              LIVE
-            </span>
+          {/* Real Visitor Badge with Creator Exclusion Popover */}
+          <div className="relative inline-block">
+            <button
+              type="button"
+              onClick={() => setIsVisitorPopoverOpen((prev) => !prev)}
+              className="inline-flex items-center gap-2 px-3.5 py-1.5 bg-slate-900/70 border border-cyan-400/55 rounded-full text-[10px] font-mono tracking-wider text-sky-100/90 shadow-md transition-all duration-300 hover:border-cyan-300 cursor-pointer"
+              id="visitors-counter-badge"
+              title={
+                isCreator
+                  ? (language === "es" ? "Visitas reales (tu visita de creador está excluida)" : language === "fr" ? "Visites réelles (votre visite créateur est exclue)" : "Real visits (your creator visit is excluded)")
+                  : (language === "es" ? "Contador de visitas reales" : language === "fr" ? "Compteur de visites réelles" : "Real visitor counter")
+              }
+            >
+              <span className="relative flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-teal-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-teal-400"></span>
+              </span>
+              <span className="text-sky-200/75 uppercase text-[9px] font-semibold">
+                {language === "es" ? "VISITAS:" : language === "fr" ? "VISITES:" : "VISITS:"}
+              </span>
+              <span className="font-bold tabular-nums text-[#67E8F9] tracking-wider">
+                {visitorCount.toLocaleString()}
+              </span>
+              <span className="text-[8px] text-teal-300 font-semibold tracking-tight bg-teal-500/10 px-1.5 py-0.5 rounded">
+                {isCreator
+                  ? (language === "es" ? "REAL · CREADOR EXCL." : language === "fr" ? "RÉEL · CRÉATEUR EXCL." : "REAL · CREATOR EXCL.")
+                  : "REAL"}
+              </span>
+            </button>
+
+            {isVisitorPopoverOpen && (
+              <div
+                className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-72 p-4 rounded-2xl bg-[#0B1120] border-2 border-cyan-400/70 shadow-[0_0_28px_-6px_rgba(34,211,238,0.35)] text-left z-50 space-y-2.5"
+                id="visitors-creator-popover"
+              >
+                <div className="flex items-center justify-between border-b border-cyan-400/30 pb-2">
+                  <span className="text-[11px] font-mono font-semibold text-white uppercase tracking-wider">
+                    {language === "es" ? "Visitas Reales" : language === "fr" ? "Visites Réelles" : "Real Visits"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIsVisitorPopoverOpen(false)}
+                    className="text-sky-200/75 hover:text-sky-50 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="space-y-1.5 text-xs font-sans">
+                  <div className="flex items-center justify-between text-sky-50">
+                    <span>{language === "es" ? "Visitantes reales:" : language === "fr" ? "Visiteurs réels :" : "Real visitors:"}</span>
+                    <span className="font-mono tabular-nums font-bold text-[#67E8F9]">{visitorCount.toLocaleString()}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-sky-200/75">
+                    <span>{language === "es" ? "Visitas del creador excluidas:" : language === "fr" ? "Visites créateur exclues :" : "Excluded creator visits:"}</span>
+                    <span className="font-mono tabular-nums text-sky-300">{creatorVisitsCount.toLocaleString()}</span>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-cyan-400/30 flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-sky-100/90 leading-tight">
+                    {language === "es"
+                      ? "Soy el creador (excluir mis visitas)"
+                      : language === "fr"
+                        ? "Je suis le créateur (exclure mes visites)"
+                        : "I am the creator (exclude my visits)"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={toggleCreatorMode}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-semibold transition-all cursor-pointer shrink-0 ${
+                      isCreator
+                        ? "bg-sky-500/20 border border-sky-400/60 text-sky-300"
+                        : "bg-slate-800 border border-cyan-400/35 text-sky-100/90 hover:text-white"
+                    }`}
+                  >
+                    {isCreator
+                      ? (language === "fr" ? "Actif" : language === "en" ? "Active" : "Activo")
+                      : (language === "fr" ? "Inactif" : language === "en" ? "Inactive" : "Inactivo")}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Elegant Volunteer Contribution (Mercado Pago) Heart Badge */}
+          {/* Support Badge */}
           <a
             href="https://mpago.la/1LHyBwV"
             target="_blank"
             referrerPolicy="no-referrer"
-            className="inline-flex items-center gap-1.5 px-3 py-1 bg-red-500/10 hover:bg-red-500/15 border border-red-500/20 hover:border-red-500/40 rounded-full text-[10px] font-mono tracking-wider text-red-400 shadow-md transition-all duration-300 hover:shadow-[0_0_12px_rgba(239,68,68,0.15)] group cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-rose-500/10 hover:bg-rose-500/15 border border-rose-400/55 hover:border-rose-300 rounded-full text-[10px] font-mono tracking-wider text-rose-300 shadow-md transition-all duration-300 group cursor-pointer"
             id="footer-donate-badge"
             title={language === "es" ? "Colaboración voluntaria para el mantenimiento del sitio" : "Support site maintenance"}
           >
-            <Heart className="w-3.5 h-3.5 text-red-400 fill-red-400/20 group-hover:scale-110 transition-all duration-200 animate-[pulse_2s_infinite]" />
-            <span className="font-extrabold uppercase">
+            <Heart className="w-3.5 h-3.5 text-rose-400 fill-rose-400/25 group-hover:scale-110 transition-all duration-200" />
+            <span className="font-semibold uppercase">
               {language === "es" ? "Colaboración Voluntaria" : language === "fr" ? "Soutenir" : "Support Site"}
             </span>
           </a>
-
-          {/* Sponsorships Accepted Indicator */}
-          <div className="inline-flex items-center gap-2 px-3 py-1 bg-amber-500/5 border border-amber-500/15 rounded-full text-[10px] font-mono tracking-wider text-stone-400 shadow-md" id="sponsorship-info-badge">
-            <span className="relative flex h-1.5 w-1.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-amber-500"></span>
-            </span>
-            <span className="text-stone-500 uppercase text-[9px] font-bold">
-              {language === "es" ? "PATROCINIOS:" : language === "fr" ? "SPONSORS:" : "SPONSORSHIPS:"}
-            </span>
-            <span className="font-semibold text-amber-400/90 text-[9px] uppercase">
-              {language === "es" ? "Aceptados" : language === "fr" ? "Acceptés" : "Accepted"}
-            </span>
-          </div>
         </div>
 
-        <p className="pt-4 text-[10px] text-stone-500">
+        <p className="pt-4 text-[11px] text-cyan-500">
           &copy; {new Date().getFullYear()} Morphoface. {t("footer_copyright")}
         </p>
       </footer>
@@ -3243,7 +3740,7 @@ export default function App() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-stone-950/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in"
+            className="fixed inset-0 bg-[#04070E]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in"
             id="share-modal-overlay"
             onClick={() => setIsShareModalOpen(false)}
           >
@@ -3252,34 +3749,34 @@ export default function App() {
               animate={{ scale: 1, y: 0 }}
               exit={{ scale: 0.95, y: 15 }}
               transition={{ type: "spring", duration: 0.4 }}
-              className="bg-stone-900 border border-stone-800 rounded-3xl p-6 sm:p-8 w-full max-w-md space-y-6 shadow-2xl relative"
+              className="bg-[#0D1424] border-2 border-cyan-400/70 rounded-3xl p-6 sm:p-8 w-full max-w-md space-y-6 shadow-[0_0_36px_-6px_rgba(34,211,238,0.35)] relative"
               id="share-modal-container"
               onClick={(e) => e.stopPropagation()}
             >
-              {/* Close button with subtle trigger border */}
+              {/* Close button */}
               <button
                 onClick={() => setIsShareModalOpen(false)}
-                className="absolute top-4 right-4 text-stone-400 hover:text-stone-100 p-1.5 bg-stone-950/40 border border-stone-850 hover:border-stone-700 rounded-xl transition-all cursor-pointer"
+                className="absolute top-4 right-4 text-sky-200/75 hover:text-white p-1.5 bg-slate-900/80 border border-cyan-400/45 hover:border-cyan-300 rounded-xl transition-all cursor-pointer"
                 id="close-share-modal-btn"
               >
                 <X className="w-4 h-4" />
               </button>
 
-              <div className="space-y-2">
-                <span className="text-[9px] font-mono text-amber-400 bg-amber-500/10 px-2.5 py-0.5 rounded-full border border-amber-500/20 uppercase font-black tracking-widest inline-block">
+              <div className="space-y-1.5">
+                <span className="text-[10px] font-mono text-[#22D3EE] uppercase font-semibold tracking-[0.18em] block">
                   {localShare.shareTitle}
                 </span>
-                <h3 className="text-lg font-bold tracking-tight text-stone-100 font-sans">
+                <h3 className="text-2xl font-semibold tracking-tight text-cyan-50 font-serif">
                   {localShare.shareAnalysis}
                 </h3>
-                <p className="text-xs text-stone-400 leading-relaxed font-sans">
+                <p className="text-xs text-sky-100/90 leading-relaxed font-sans">
                   {localShare.shareDesc}
                 </p>
               </div>
 
               {customReport && (
                 <div className="space-y-2" id="share-subject-name-input-block">
-                  <label className="text-[10px] font-mono text-stone-400 uppercase tracking-wider block">
+                  <label className="text-[10px] font-mono text-sky-200/75 uppercase tracking-wider block">
                     {localShare.subjectNameLabel}
                   </label>
                   <input
@@ -3287,7 +3784,7 @@ export default function App() {
                     value={shareSubjectName}
                     onChange={(e) => setShareSubjectName(e.target.value)}
                     placeholder={localShare.defaultSubject}
-                    className="w-full bg-stone-950 border border-stone-850 rounded-xl px-4 py-2.5 text-xs text-stone-100 placeholder-stone-600 focus:outline-none focus:border-amber-500 transition-colors font-sans"
+                    className="w-full bg-[#070B14] border border-cyan-400/45 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-300 transition-colors font-sans"
                     id="share-subject-name-input"
                   />
                 </div>
@@ -3295,25 +3792,25 @@ export default function App() {
 
               {/* URL Shortener Branded Link Preview CARD */}
               {customReport && (
-                <div className="bg-stone-950/60 border border-stone-850/80 rounded-2xl p-4.5 space-y-3 animate-fade-in" id="share-link-shortener-card">
+                <div className="bg-[#070B14]/75 border-2 border-cyan-400/45 rounded-2xl p-4 space-y-3 animate-fade-in" id="share-link-shortener-card">
                   <div className="flex items-center justify-between col-span-2">
-                    <span className="text-[10px] font-mono text-stone-400 uppercase tracking-wider">
+                    <span className="text-[10px] font-mono text-sky-200/75 uppercase tracking-wider">
                       {language === "fr" ? "Lien de Partage" : language === "en" ? "Sharing Link" : "Enlace Compartido"}
                     </span>
-                    <div className="flex rounded-lg bg-stone-900 border border-stone-800 p-0.5" id="brand-selector-pill-group">
+                    <div className="flex rounded-lg bg-slate-900 border border-cyan-400/35 p-0.5" id="brand-selector-pill-group">
                       <button
                         onClick={() => setShareLinkType("branded")}
                         className={`px-2 py-0.5 rounded-md text-[9px] font-bold uppercase transition-all duration-150 cursor-pointer ${
-                          shareLinkType === "branded" ? "bg-amber-500/15 text-amber-400 border border-amber-500/25" : "text-stone-500 hover:text-stone-300 border border-transparent"
+                          shareLinkType === "branded" ? "bg-[#22D3EE]/15 text-[#67E8F9] border border-[#22D3EE]/45" : "text-sky-200/75 hover:text-sky-50 border border-transparent"
                         }`}
                         id="select-branded-btn"
                       >
-                        {language === "fr" ? "Branded" : language === "en" ? "Branded" : "Branded"}
+                        Branded
                       </button>
                       <button
                         onClick={() => setShareLinkType("sandbox")}
                         className={`px-2 py-0.5 rounded-md text-[9px] font-bold uppercase transition-all duration-150 cursor-pointer ${
-                          shareLinkType === "sandbox" ? "bg-amber-500/15 text-amber-400 border border-amber-500/25" : "text-stone-500 hover:text-stone-300 border border-transparent"
+                          shareLinkType === "sandbox" ? "bg-[#22D3EE]/15 text-[#67E8F9] border border-[#22D3EE]/45" : "text-sky-200/75 hover:text-sky-50 border border-transparent"
                         }`}
                         id="select-sandbox-btn"
                       >
@@ -3322,23 +3819,23 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="bg-stone-900/80 border border-stone-850/60 rounded-xl p-3 flex items-center justify-between gap-3 text-stone-200 select-all" id="short-url-display-box">
-                    <div className="overflow-x-auto whitespace-nowrap scrollbar-none font-mono text-xs text-amber-400 select-all w-full flex items-center gap-1.5" style={{ scrollbarWidth: "none" }}>
-                      <span className="text-stone-500 select-all">https://</span>
+                  <div className="bg-slate-900/90 border border-cyan-400/40 rounded-xl p-3 flex items-center justify-between gap-3 text-sky-50 select-all" id="short-url-display-box">
+                    <div className="overflow-x-auto whitespace-nowrap scrollbar-none font-mono text-xs text-[#67E8F9] select-all w-full flex items-center gap-1.5" style={{ scrollbarWidth: "none" }}>
+                      <span className="text-cyan-500 select-all">https://</span>
                       {isShortening ? (
-                        <span className="text-stone-500 animate-pulse">morphoface.ai/scan/...</span>
+                        <span className="text-cyan-500 animate-pulse">morphoface.ai/scan/...</span>
                       ) : shareLinkType === "branded" ? (
-                        <span className="text-amber-400 font-semibold select-all">morphoface.ai/scan/{shortId || "a1B2c3d4"}</span>
+                        <span className="text-[#67E8F9] font-semibold select-all">morphoface.ai/scan/{shortId || "a1B2c3d4"}</span>
                       ) : (
-                        <span className="text-amber-400 font-semibold select-all">{typeof window !== "undefined" ? window.location.host : "localhost:3000"}/scan/{shortId || "a1B2c3d4"}</span>
+                        <span className="text-[#67E8F9] font-semibold select-all">{typeof window !== "undefined" ? window.location.host : "localhost:3000"}/scan/{shortId || "a1B2c3d4"}</span>
                       )}
                     </div>
                     {isShortening && (
-                      <RefreshCw className="w-3.5 h-3.5 text-amber-500 animate-spin shrink-0" />
+                      <RefreshCw className="w-3.5 h-3.5 text-[#22D3EE] animate-spin shrink-0" />
                     )}
                   </div>
                   
-                  <p className="text-[10px] text-stone-500 leading-normal" id="short-url-helper-text">
+                  <p className="text-[10px] text-sky-200/75 leading-normal" id="short-url-helper-text">
                     {shareLinkType === "branded" 
                       ? (language === "es" ? "Enlace de alta gama simplificado para redes sociales y bios." : language === "fr" ? "Lien premium simplifié idéal pour les réseaux sociaux et bios." : "Premium simplified link ideal for social networks and bios.")
                       : (language === "es" ? "Enlace funcional que redirige automáticamente para ver el reporte en vivo." : language === "fr" ? "Lien fonctionnel redirigeant pour afficher le rapport en direct." : "Functional redirecting link that loads the live report in this preview env.")
@@ -3351,46 +3848,142 @@ export default function App() {
                 {/* 1. Copy deep link option */}
                 <button
                   onClick={handleCopyLink}
-                  className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-stone-950/55 hover:bg-stone-955 border border-stone-850 hover:border-stone-750 text-stone-200 transition-all cursor-pointer text-xs font-mono font-bold group select-none"
+                  className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#070B14]/70 hover:bg-slate-900 border border-cyan-400/40 hover:border-cyan-300 text-sky-50 transition-all cursor-pointer text-xs font-mono font-semibold group select-none"
                   id="modal-copy-link-btn"
                 >
                   <span className="flex items-center gap-2.5">
-                    {isCopying ? <Check className="w-4 h-4 text-emerald-400 animate-pulse" /> : <Copy className="w-4 h-4 text-amber-500 group-hover:scale-110 transition-transform" />}
+                    {isCopying ? <Check className="w-4 h-4 text-teal-400" /> : <Copy className="w-4 h-4 text-[#22D3EE] group-hover:scale-110 transition-transform" />}
                     <span>{isCopying ? localShare.linkCopied : localShare.copyLink}</span>
                   </span>
-                  {!isCopying && <ChevronRight className="w-4 h-4 text-stone-500" />}
+                  {!isCopying && <ChevronRight className="w-4 h-4 text-cyan-500" />}
                 </button>
 
                 {/* 2. Download dynamic Corman standard PDF */}
                 <button
                   onClick={handleDownloadPdf}
                   disabled={isGeneratingPdf}
-                  className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-stone-950/55 hover:bg-stone-955 border border-stone-850 hover:border-stone-750 text-stone-200 transition-all cursor-pointer text-xs font-mono font-bold group select-none disabled:opacity-50"
+                  className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#070B14]/70 hover:bg-slate-900 border border-sky-400/40 hover:border-sky-300 text-sky-50 transition-all cursor-pointer text-xs font-mono font-semibold group select-none disabled:opacity-50"
                   id="modal-download-pdf-btn"
                 >
                   <span className="flex items-center gap-2.5">
                     {isGeneratingPdf ? (
-                      <RefreshCw className="w-4 h-4 text-amber-400 animate-spin" />
+                      <RefreshCw className="w-4 h-4 text-[#22D3EE] animate-spin" />
                     ) : (
-                      <Download className="w-4 h-4 text-amber-500 group-hover:translate-y-0.5 transition-transform" />
+                      <Download className="w-4 h-4 text-[#22D3EE] group-hover:translate-y-0.5 transition-transform" />
                     )}
                     <span>{isGeneratingPdf ? localShare.downloading : localShare.downloadPdf}</span>
                   </span>
-                  {!isGeneratingPdf && <ChevronRight className="w-4 h-4 text-stone-500" />}
+                  {!isGeneratingPdf && <ChevronRight className="w-4 h-4 text-cyan-500" />}
                 </button>
 
                 {/* 3. Export analysis screen as PNG image */}
                 <button
                   onClick={handleExportPng}
-                  className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-stone-950/55 hover:bg-stone-955 border border-stone-850 hover:border-stone-750 text-stone-200 transition-all cursor-pointer text-xs font-mono font-bold group select-none"
+                  className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#070B14]/70 hover:bg-slate-900 border border-teal-400/40 hover:border-teal-300 text-sky-50 transition-all cursor-pointer text-xs font-mono font-semibold group select-none"
                   id="modal-export-png-btn"
                 >
                   <span className="flex items-center gap-2.5">
-                    <Download className="w-4 h-4 text-emerald-400 group-hover:translate-y-0.5 transition-transform" />
+                    <Download className="w-4 h-4 text-teal-400 group-hover:translate-y-0.5 transition-transform" />
                     <span>{language === "fr" ? "Télécharger l'Analyse (PNG)" : language === "en" ? "Download Analysis (PNG)" : "Descargar Análisis (PNG)"}</span>
                   </span>
-                  <ChevronRight className="w-4 h-4 text-stone-500" />
+                  <ChevronRight className="w-4 h-4 text-cyan-500" />
                 </button>
+              </div>
+
+              {/* Social Media Sharing Row */}
+              <div className="space-y-2 pt-2 border-t border-cyan-400/30" id="share-social-media-block">
+                <span className="text-[10px] font-mono text-sky-200/75 uppercase tracking-wider block">
+                  {language === "fr" 
+                    ? "Partager sur les réseaux sociaux" 
+                    : language === "en" 
+                      ? "Share on social media" 
+                      : "Compartir en redes sociales"}
+                </span>
+                <div className="grid grid-cols-3 gap-2.5" id="social-share-buttons-grid">
+                  {/* LinkedIn */}
+                  <button
+                    onClick={() => handleSocialShare("linkedin")}
+                    className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-[#070B14]/80 hover:bg-[#0A66C2]/20 border border-sky-400/40 hover:border-[#0A66C2] text-sky-50 hover:text-white transition-all cursor-pointer group text-xs font-mono font-medium"
+                    title="LinkedIn"
+                    id="share-linkedin-btn"
+                  >
+                    <svg className="w-4 h-4 fill-current text-[#0A66C2] group-hover:scale-110 transition-transform shrink-0" viewBox="0 0 24 24">
+                      <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77z"/>
+                    </svg>
+                    <span>LinkedIn</span>
+                  </button>
+
+                  {/* Twitter / X */}
+                  <button
+                    onClick={() => handleSocialShare("twitter")}
+                    className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-[#070B14]/80 hover:bg-slate-800 border border-cyan-400/40 hover:border-cyan-300 text-sky-50 hover:text-white transition-all cursor-pointer group text-xs font-mono font-medium"
+                    title="X (Twitter)"
+                    id="share-twitter-btn"
+                  >
+                    <svg className="w-4 h-4 fill-current text-sky-50 group-hover:scale-110 transition-transform shrink-0" viewBox="0 0 24 24">
+                      <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
+                    </svg>
+                    <span>X</span>
+                  </button>
+
+                  {/* Facebook */}
+                  <button
+                    onClick={() => handleSocialShare("facebook")}
+                    className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-[#070B14]/80 hover:bg-[#1877F2]/20 border border-indigo-400/40 hover:border-[#1877F2] text-sky-50 hover:text-white transition-all cursor-pointer group text-xs font-mono font-medium"
+                    title="Facebook"
+                    id="share-facebook-btn"
+                  >
+                    <svg className="w-4 h-4 fill-current text-[#1877F2] group-hover:scale-110 transition-transform shrink-0" viewBox="0 0 24 24">
+                      <path d="M12 2.04C6.5 2.04 2 6.53 2 12.06C2 17.06 5.66 21.21 10.44 21.96V14.96H7.9V12.06H10.44V9.85C10.44 7.34 11.93 5.96 14.22 5.96C15.31 5.96 16.45 6.15 16.45 6.15V8.62H15.19C13.95 8.62 13.56 9.39 13.56 10.18V12.06H16.34L15.89 14.96H13.56V21.96A10 10 0 0 0 22 12.06C22 6.53 17.5 2.04 12 2.04Z"/>
+                    </svg>
+                    <span>Facebook</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Non-intrusive Shares Counter with Creator Exclusion Mode */}
+              <div className="space-y-2 pt-1">
+                <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#070B14]/70 border border-cyan-400/40 text-[11px] font-sans text-sky-100/90" id="shares-count-container">
+                  <div className="flex items-center gap-2">
+                    <Share2 className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" />
+                    <span className="text-sky-50 font-medium">
+                      {language === "fr" ? "Portée communautaire :" : language === "en" ? "Community reach:" : "Alcance en la comunidad:"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 font-mono tabular-nums">
+                    <span className="text-[#67E8F9] font-bold text-xs">{sharesCount.toLocaleString()}</span>
+                    <span className="text-[10px] text-sky-200/75 uppercase font-semibold">
+                      {language === "fr" ? "partages" : language === "en" ? "shares" : "compartidos"}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Creator Exclusion Toggle */}
+                <div className="flex items-center justify-between px-3.5 py-2 rounded-xl bg-slate-900/50 border border-sky-400/35 text-[11px]">
+                  <div className="flex items-center gap-2 text-sky-100/90">
+                    <span className="w-2 h-2 rounded-full bg-sky-400" />
+                    <span>
+                      {language === "fr" ? "Mode créateur (exclure mes visites et partages)" : language === "en" ? "Creator mode (exclude my visits & shares)" : "Modo creador (excluir mis visitas y compartidos)"}
+                    </span>
+                    {isCreator && (creatorActionsCount > 0 || creatorVisitsCount > 0) && (
+                      <span className="text-[10px] bg-sky-500/20 text-sky-300 px-1.5 py-0.5 rounded font-mono tabular-nums">
+                        ({creatorVisitsCount + creatorActionsCount} {language === "es" ? "excluidos" : "excluded"})
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    onClick={toggleCreatorMode}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-medium transition-all cursor-pointer ${
+                      isCreator 
+                        ? "bg-sky-500/20 border border-sky-400/50 text-sky-300" 
+                        : "bg-slate-800 text-sky-100/90 hover:text-white"
+                    }`}
+                  >
+                    {isCreator 
+                      ? (language === "fr" ? "Actif" : language === "en" ? "Active" : "Activo") 
+                      : (language === "fr" ? "Inactif" : language === "en" ? "Inactive" : "Inactivo")}
+                  </button>
+                </div>
               </div>
             </motion.div>
           </motion.div>

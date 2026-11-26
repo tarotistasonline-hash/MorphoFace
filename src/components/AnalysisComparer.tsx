@@ -158,7 +158,7 @@ export default function AnalysisComparer({ language, scans, customReport }: Anal
       const matchedScan = scans.find(s => s.report.faceShape === customReport.faceShape && s.report.overallType === customReport.overallType);
       return {
         name: t.currentScan,
-        img: matchedScan ? matchedScan.img : "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=400&h=400",
+        img: matchedScan ? matchedScan.img : "/src/assets/images/archetype_elena_1795693466021.jpg",
         report: customReport
       };
     }
@@ -173,13 +173,13 @@ export default function AnalysisComparer({ language, scans, customReport }: Anal
     return null;
   };
 
-  const subjectA = getSubjectDetails(selectedAId) || (customReport ? { name: t.currentScan, img: scans[0]?.img || "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=400&h=400", report: customReport } : (scans[0] ? { name: scans[0].name, img: scans[0].img, report: scans[0].report } : null));
+  const subjectA = getSubjectDetails(selectedAId) || (customReport ? { name: t.currentScan, img: scans[0]?.img || "/src/assets/images/archetype_elena_1795693466021.jpg", report: customReport } : (scans[0] ? { name: scans[0].name, img: scans[0].img, report: scans[0].report } : null));
   const subjectB = getSubjectDetails(selectedBId) || (scans[0] ? { name: scans[0].name, img: scans[0].img, report: scans[0].report } : (scans[1] ? { name: scans[1].name, img: scans[1].img, report: scans[1].report } : null));
 
   if (!subjectA || !subjectB) {
     return (
-      <div className="bg-stone-900/30 border border-stone-850 p-6 rounded-2xl text-center space-y-2 text-stone-400">
-        <GitCompare className="w-8 h-8 text-stone-650 mx-auto animate-pulse" />
+      <div className="bg-[#0B1120]/90 border-2 border-teal-400/60 p-6 rounded-2xl text-center space-y-2 text-sky-200/75 shadow-[0_0_24px_-8px_rgba(45,212,191,0.25)]">
+        <GitCompare className="w-8 h-8 text-cyan-500 mx-auto" />
         <p className="text-xs font-mono">{t.noData}</p>
       </div>
     );
@@ -235,26 +235,26 @@ export default function AnalysisComparer({ language, scans, customReport }: Anal
   const contrasts = getDynamicContrast();
 
   return (
-    <div className="bg-stone-900/30 border border-stone-850 rounded-2xl p-4 sm:p-6 space-y-6" id="analysis-comparer-root">
+    <div className="bg-[#0B1120]/90 border-2 border-teal-400/65 rounded-2xl p-4 sm:p-6 space-y-6 shadow-[0_0_28px_-8px_rgba(45,212,191,0.25)]" id="analysis-comparer-root">
       
-      {/* Header section with double-arrows */}
-      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-b border-stone-850 pb-5">
+      {/* Header section */}
+      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-b border-teal-400/30 pb-5">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <span className="text-[9px] font-mono text-amber-500 bg-amber-500/10 px-2.5 py-0.5 rounded-full border border-amber-500/20 uppercase font-black tracking-widest inline-block">
+            <span className="text-[9px] font-mono text-[#22D3EE] bg-[#22D3EE]/10 px-2.5 py-0.5 rounded-md border border-[#22D3EE]/45 uppercase font-bold tracking-widest inline-block">
               COMPARATOR LAB
             </span>
-            <Sparkles className="w-3.5 h-3.5 text-amber-500 animate-pulse" />
+            <Sparkles className="w-3.5 h-3.5 text-[#22D3EE]" />
           </div>
-          <h3 className="text-lg font-bold text-stone-100 font-sans tracking-tight">
+          <h3 className="text-xl font-semibold text-cyan-50 font-serif tracking-tight">
             {t.title}
           </h3>
-          <p className="text-xs text-stone-400 font-sans leading-relaxed max-w-xl">
+          <p className="text-xs text-sky-200/75 font-sans leading-relaxed max-w-xl">
             {t.subtitle}
           </p>
         </div>
-        <div className="bg-stone-950/80 p-1 rounded-xl border border-stone-850 flex items-center shrink-0">
-          <ArrowRightLeft className="w-4 h-4 text-amber-400 mx-2 animate-pulse" />
+        <div className="bg-[#070B14] p-2 rounded-xl border border-teal-400/45 flex items-center shrink-0">
+          <ArrowRightLeft className="w-4 h-4 text-[#22D3EE]" />
         </div>
       </div>
 
@@ -263,14 +263,14 @@ export default function AnalysisComparer({ language, scans, customReport }: Anal
         
         {/* Selector Subject A */}
         <div className="space-y-2">
-          <label className="text-[10px] uppercase font-mono font-bold tracking-wider text-amber-400 flex items-center gap-1.5">
+          <label className="text-[10px] uppercase font-mono font-bold tracking-wider text-[#22D3EE] flex items-center gap-1.5">
             <User className="w-3.5 h-3.5" />
             <span>{t.subjectALabel}</span>
           </label>
           <select
             value={selectedAId}
             onChange={(e) => setSelectedAId(e.target.value)}
-            className="w-full bg-stone-950/80 border border-stone-850 rounded-xl px-3 py-2.5 text-xs text-stone-100 placeholder-stone-600 focus:outline-none focus:border-amber-500 transition-colors cursor-pointer font-sans"
+            className="w-full bg-[#070B14] border border-cyan-400/50 rounded-xl px-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#22D3EE] transition-colors cursor-pointer font-sans"
             id="selector-subject-a"
           >
             {customReport && (
@@ -284,14 +284,14 @@ export default function AnalysisComparer({ language, scans, customReport }: Anal
 
         {/* Selector Subject B */}
         <div className="space-y-2">
-          <label className="text-[10px] uppercase font-mono font-bold tracking-wider text-purple-400 flex items-center gap-1.5">
+          <label className="text-[10px] uppercase font-mono font-bold tracking-wider text-teal-300 flex items-center gap-1.5">
             <User className="w-3.5 h-3.5" />
             <span>{t.subjectBLabel}</span>
           </label>
           <select
             value={selectedBId}
             onChange={(e) => setSelectedBId(e.target.value)}
-            className="w-full bg-stone-950/80 border border-stone-850 rounded-xl px-3 py-2.5 text-xs text-stone-100 placeholder-stone-600 focus:outline-none focus:border-purple-500 transition-colors cursor-pointer font-sans"
+            className="w-full bg-[#070B14] border border-teal-400/50 rounded-xl px-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-teal-400 transition-colors cursor-pointer font-sans"
             id="selector-subject-b"
           >
             {customReport && selectedAId !== "custom" && (
@@ -309,12 +309,12 @@ export default function AnalysisComparer({ language, scans, customReport }: Anal
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6" id="comparer-content-grid">
         
         {/* Left column (Visual Radar Chart) - span 5 */}
-        <div className="lg:col-span-5 bg-stone-950/60 p-4 rounded-2xl border border-stone-850 flex flex-col justify-between space-y-4" id="comparer-radar-card">
-          <div className="flex justify-between items-center border-b border-stone-900 pb-2.5">
-            <span className="text-[10px] font-mono text-stone-400 font-extrabold uppercase">
+        <div className="lg:col-span-5 bg-[#070B14]/75 p-4 rounded-2xl border border-cyan-400/45 flex flex-col justify-between space-y-4" id="comparer-radar-card">
+          <div className="flex justify-between items-center border-b border-cyan-400/25 pb-2.5">
+            <span className="text-[10px] font-mono text-sky-100/90 font-bold uppercase tracking-wider">
               {t.radarTitle}
             </span>
-            <span className="text-[9px] font-mono text-stone-500 bg-stone-900 px-2 py-0.5 rounded border border-stone-850">
+            <span className="text-[9px] font-mono text-sky-200/75 bg-[#0B1120] px-2 py-0.5 rounded border border-cyan-400/35">
               Corman Biometrics
             </span>
           </div>
@@ -323,57 +323,57 @@ export default function AnalysisComparer({ language, scans, customReport }: Anal
           <div className="h-64 sm:h-72 w-full flex items-center justify-center" id="overlapping-radar-container">
             <ResponsiveContainer width="100%" height="100%">
               <RadarChart cx="50%" cy="50%" outerRadius="75%" data={radarData}>
-                <PolarGrid stroke="#2c2724" strokeWidth={1} strokeDasharray="3 3" />
+                <PolarGrid stroke="#1E293B" strokeWidth={1} strokeDasharray="3 3" />
                 <PolarAngleAxis 
                   dataKey="subject" 
-                  tick={{ fill: '#a8a29e', fontSize: 10, fontFamily: 'monospace', fontWeight: 'bold' }} 
+                  tick={{ fill: '#CBD5E1', fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fontWeight: 'bold' }} 
                 />
                 <PolarRadiusAxis 
                   angle={30} 
                   domain={[10, 100]} 
-                  tick={{ fill: '#57534e', fontSize: 8 }}
+                  tick={{ fill: '#64748B', fontSize: 8 }}
                   axisLine={false}
                 />
                 
-                {/* Subject A: Amber theme */}
+                {/* Subject A: Champagne Gold */}
                 <Radar
                   name={subjectA.name.split(" ")[0]}
                   dataKey="A"
-                  stroke="#f59e0b"
-                  fill="#f59e0b"
+                  stroke="#22D3EE"
+                  fill="#22D3EE"
                   fillOpacity={0.25}
                   strokeWidth={2}
                 />
                 
-                {/* Subject B: Purple theme */}
+                {/* Subject B: Luminous Teal */}
                 <Radar
                   name={subjectB.name.split(" ")[0]}
                   dataKey="B"
-                  stroke="#a78bfa"
-                  fill="#a78bfa"
+                  stroke="#2DD4BF"
+                  fill="#2DD4BF"
                   fillOpacity={0.25}
                   strokeWidth={2}
                 />
 
                 <Tooltip 
                   contentStyle={{ 
-                    backgroundColor: '#1c1917', 
-                    borderColor: '#292524',
+                    backgroundColor: '#0B1120', 
+                    borderColor: 'rgba(34,211,238,0.45)',
                     borderRadius: '12px',
                     fontSize: '11px',
-                    color: '#e7e5e4',
-                    fontFamily: 'monospace'
+                    color: '#F8FAFC',
+                    fontFamily: 'IBM Plex Mono, monospace'
                   }}
                 />
                 <Legend 
-                  wrapperStyle={{ fontSize: '10px', fontFamily: 'monospace', paddingTop: '10px' }}
+                  wrapperStyle={{ fontSize: '10px', fontFamily: 'IBM Plex Mono, monospace', paddingTop: '10px' }}
                 />
               </RadarChart>
             </ResponsiveContainer>
           </div>
 
-          <div className="text-[10px] text-stone-500 leading-normal bg-stone-900/40 p-2.5 rounded-lg border border-stone-900 text-center font-mono">
-             ⚡️ Overlapping polygons show the structural expansion vs contraction areas.
+          <div className="text-[10px] text-sky-200/75 leading-normal bg-[#0B1120]/80 p-2.5 rounded-lg border border-cyan-400/25 text-center font-mono">
+             ⚡ {language === "es" ? "Los polígonos superpuestos muestran expansión vs contracción estructural." : language === "fr" ? "Les polygones superposés montrent l'expansion vs la rétraction structurelle." : "Overlapping polygons show structural expansion vs contraction areas."}
           </div>
         </div>
 
@@ -381,25 +381,25 @@ export default function AnalysisComparer({ language, scans, customReport }: Anal
         <div className="lg:col-span-7 space-y-4" id="comparer-metrics-col">
           
           {/* Side-by-Side core biometric properties comparison card */}
-          <div className="bg-stone-950/40 border border-stone-850 rounded-2xl p-4 sm:p-5 space-y-4" id="side-by-side-quick-metrics">
+          <div className="bg-[#070B14]/70 border border-sky-400/45 rounded-2xl p-4 sm:p-5 space-y-4" id="side-by-side-quick-metrics">
             
             {/* Visual Header card */}
-            <div className="grid grid-cols-3 gap-2 border-b border-stone-900 pb-3 text-center">
+            <div className="grid grid-cols-3 gap-2 border-b border-white/[0.08] pb-3 text-center">
               <div className="text-left">
-                <span className="text-[9px] font-mono text-stone-500 uppercase tracking-widest">PROP</span>
+                <span className="text-[9px] font-mono text-sky-200/75 uppercase tracking-widest">PROP</span>
               </div>
-              <div className="border-l border-stone-900 pl-2">
-                <div className="flex items-center justify-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                  <span className="text-[10px] font-bold font-mono text-amber-400 tracking-wide truncate block max-w-[80px]">
+              <div className="border-l border-white/[0.08] pl-2">
+                <div className="flex items-center justify-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#22D3EE]" />
+                  <span className="text-[10px] font-bold font-mono text-[#67E8F9] tracking-wide truncate block max-w-[90px]">
                     {subjectA.name.split(" ")[0]}
                   </span>
                 </div>
               </div>
-              <div className="border-l border-stone-900 pl-2">
-                <div className="flex items-center justify-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-purple-400" />
-                  <span className="text-[10px] font-bold font-mono text-purple-400 tracking-wide truncate block max-w-[80px]">
+              <div className="border-l border-white/[0.08] pl-2">
+                <div className="flex items-center justify-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-teal-400" />
+                  <span className="text-[10px] font-bold font-mono text-teal-300 tracking-wide truncate block max-w-[90px]">
                     {subjectB.name.split(" ")[0]}
                   </span>
                 </div>
@@ -407,43 +407,43 @@ export default function AnalysisComparer({ language, scans, customReport }: Anal
             </div>
 
             {/* Shape Attribute Row */}
-            <div className="grid grid-cols-3 gap-2 py-1 items-center border-b border-stone-900 text-xs text-center">
-              <div className="text-left text-stone-400 font-mono text-[10px] uppercase font-bold flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-stone-700" />
+            <div className="grid grid-cols-3 gap-2 py-1 items-center border-b border-white/[0.06] text-xs text-center">
+              <div className="text-left text-sky-200/75 font-mono text-[10px] uppercase font-bold flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-slate-500" />
                 <span>{t.shapeLabel}</span>
               </div>
-              <div className="font-sans font-bold text-stone-200">
+              <div className="font-serif text-sm font-semibold text-white">
                 {subjectA.report.faceShape}
               </div>
-              <div className="font-sans font-bold text-stone-200 border-l border-stone-900">
+              <div className="font-serif text-sm font-semibold text-white border-l border-white/[0.06]">
                 {subjectB.report.faceShape}
               </div>
             </div>
 
             {/* Type/Adaptability Row */}
-            <div className="grid grid-cols-3 gap-2 py-1 items-center border-b border-stone-900 text-xs text-center">
-              <div className="text-left text-stone-400 font-mono text-[10px] uppercase font-bold flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-stone-700" />
+            <div className="grid grid-cols-3 gap-2 py-1 items-center border-b border-white/[0.06] text-xs text-center">
+              <div className="text-left text-sky-200/75 font-mono text-[10px] uppercase font-bold flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-slate-500" />
                 <span>{t.typeLabel}</span>
               </div>
-              <div className="font-sans text-stone-300 text-[11px] leading-tight">
+              <div className="font-sans text-sky-100/90 text-[11px] leading-tight">
                 {subjectA.report.overallType}
               </div>
-              <div className="font-sans text-stone-300 text-[11px] leading-tight border-l border-stone-900">
+              <div className="font-sans text-sky-100/90 text-[11px] leading-tight border-l border-white/[0.06]">
                 {subjectB.report.overallType}
               </div>
             </div>
 
             {/* Temperament profile Row */}
-            <div className="grid grid-cols-3 gap-2 py-1 items-center border-b border-stone-900 text-xs text-center">
-              <div className="text-left text-stone-400 font-mono text-[10px] uppercase font-bold flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-stone-700" />
+            <div className="grid grid-cols-3 gap-2 py-1 items-center border-b border-white/[0.06] text-xs text-center">
+              <div className="text-left text-sky-200/75 font-mono text-[10px] uppercase font-bold flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-slate-500" />
                 <span>{t.tempLabel}</span>
               </div>
-              <div className="font-mono text-amber-300 text-[11px] font-bold">
+              <div className="font-mono text-[#67E8F9] text-[11px] font-bold">
                 {subjectA.report.temperament}
               </div>
-              <div className="font-mono text-purple-300 text-[11px] font-bold border-l border-stone-900">
+              <div className="font-mono text-teal-300 text-[11px] font-bold border-l border-white/[0.06]">
                 {subjectB.report.temperament}
               </div>
             </div>
@@ -453,66 +453,66 @@ export default function AnalysisComparer({ language, scans, customReport }: Anal
               
               {/* Intellectual bar */}
               <div className="space-y-1">
-                <div className="flex justify-between text-[10px] font-mono text-stone-400">
-                  <span className="flex items-center gap-1"><Brain className="w-3.5 h-3.5 text-purple-400" /> {t.intellectualLabel}</span>
-                  <span className="space-x-2">
-                    <strong className="text-amber-400">{subjectA.report.zones.intellectual.score}%</strong>
-                    <span className="text-stone-700">|</span>
-                    <strong className="text-purple-400">{subjectB.report.zones.intellectual.score}%</strong>
+                <div className="flex justify-between text-[10px] font-mono text-sky-100/90">
+                  <span className="flex items-center gap-1.5"><Brain className="w-3.5 h-3.5 text-sky-400" /> {t.intellectualLabel}</span>
+                  <span className="space-x-2 tabular-nums">
+                    <strong className="text-[#67E8F9]">{subjectA.report.zones.intellectual.score}%</strong>
+                    <span className="text-slate-600">|</span>
+                    <strong className="text-teal-300">{subjectB.report.zones.intellectual.score}%</strong>
                   </span>
                 </div>
-                <div className="h-1.5 bg-stone-950 rounded-full flex overflow-hidden border border-stone-900">
+                <div className="h-1.5 bg-[#0B1120] rounded-full flex overflow-hidden border border-white/[0.06]">
                   <div 
                     style={{ width: `${subjectA.report.zones.intellectual.score}%` }} 
-                    className="h-full bg-amber-500 rounded-l-full opacity-60" 
+                    className="h-full bg-[#22D3EE] rounded-l-full opacity-75" 
                   />
                   <div 
                     style={{ width: `${subjectB.report.zones.intellectual.score}%` }} 
-                    className="h-full bg-purple-500 rounded-r-full opacity-60" 
+                    className="h-full bg-teal-400 rounded-r-full opacity-75" 
                   />
                 </div>
               </div>
 
               {/* Emotional bar */}
               <div className="space-y-1">
-                <div className="flex justify-between text-[10px] font-mono text-stone-400">
-                  <span className="flex items-center gap-1"><Heart className="w-3.5 h-3.5 text-rose-400" /> {t.emotionalLabel}</span>
-                  <span className="space-x-2">
-                    <strong className="text-amber-400">{subjectA.report.zones.emotional.score}%</strong>
-                    <span className="text-stone-700">|</span>
-                    <strong className="text-purple-400">{subjectB.report.zones.emotional.score}%</strong>
+                <div className="flex justify-between text-[10px] font-mono text-sky-100/90">
+                  <span className="flex items-center gap-1.5"><Heart className="w-3.5 h-3.5 text-rose-400" /> {t.emotionalLabel}</span>
+                  <span className="space-x-2 tabular-nums">
+                    <strong className="text-[#67E8F9]">{subjectA.report.zones.emotional.score}%</strong>
+                    <span className="text-slate-600">|</span>
+                    <strong className="text-teal-300">{subjectB.report.zones.emotional.score}%</strong>
                   </span>
                 </div>
-                <div className="h-1.5 bg-stone-950 rounded-full flex overflow-hidden border border-stone-900">
+                <div className="h-1.5 bg-[#0B1120] rounded-full flex overflow-hidden border border-white/[0.06]">
                   <div 
                     style={{ width: `${subjectA.report.zones.emotional.score}%` }} 
-                    className="h-full bg-amber-500 rounded-l-full opacity-60" 
+                    className="h-full bg-[#22D3EE] rounded-l-full opacity-75" 
                   />
                   <div 
                     style={{ width: `${subjectB.report.zones.emotional.score}%` }} 
-                    className="h-full bg-purple-500 rounded-r-full opacity-60" 
+                    className="h-full bg-teal-400 rounded-r-full opacity-75" 
                   />
                 </div>
               </div>
 
               {/* Instinctive bar */}
               <div className="space-y-1">
-                <div className="flex justify-between text-[10px] font-mono text-stone-400">
-                  <span className="flex items-center gap-1"><Zap className="w-3.5 h-3.5 text-amber-400" /> {t.instinctiveLabel}</span>
-                  <span className="space-x-2">
-                    <strong className="text-amber-400">{subjectA.report.zones.instinctive.score}%</strong>
-                    <span className="text-stone-700">|</span>
-                    <strong className="text-purple-400">{subjectB.report.zones.instinctive.score}%</strong>
+                <div className="flex justify-between text-[10px] font-mono text-sky-100/90">
+                  <span className="flex items-center gap-1.5"><Zap className="w-3.5 h-3.5 text-[#22D3EE]" /> {t.instinctiveLabel}</span>
+                  <span className="space-x-2 tabular-nums">
+                    <strong className="text-[#67E8F9]">{subjectA.report.zones.instinctive.score}%</strong>
+                    <span className="text-slate-600">|</span>
+                    <strong className="text-teal-300">{subjectB.report.zones.instinctive.score}%</strong>
                   </span>
                 </div>
-                <div className="h-1.5 bg-stone-950 rounded-full flex overflow-hidden border border-stone-900">
+                <div className="h-1.5 bg-[#0B1120] rounded-full flex overflow-hidden border border-white/[0.06]">
                   <div 
                     style={{ width: `${subjectA.report.zones.instinctive.score}%` }} 
-                    className="h-full bg-amber-500 rounded-l-full opacity-60" 
+                    className="h-full bg-[#22D3EE] rounded-l-full opacity-75" 
                   />
                   <div 
                     style={{ width: `${subjectB.report.zones.instinctive.score}%` }} 
-                    className="h-full bg-purple-500 rounded-r-full opacity-60" 
+                    className="h-full bg-teal-400 rounded-r-full opacity-75" 
                   />
                 </div>
               </div>
@@ -522,27 +522,27 @@ export default function AnalysisComparer({ language, scans, customReport }: Anal
           </div>
 
           {/* Differential Qualitative details list */}
-          <div className="bg-stone-900/30 border border-stone-850 rounded-2xl p-4 sm:p-5 space-y-4" id="comparer-qualitative-card">
-            <h4 className="text-xs font-mono font-bold uppercase tracking-widest text-stone-300 flex items-center gap-2">
-              <TrendingUp className="w-4 h-4 text-amber-500" />
+          <div className="bg-[#070B14]/70 border border-emerald-400/45 rounded-2xl p-4 sm:p-5 space-y-4" id="comparer-qualitative-card">
+            <h4 className="text-xs font-mono font-bold uppercase tracking-widest text-sky-50 flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-[#22D3EE]" />
               <span>{t.structuralDiff}</span>
             </h4>
 
             <div className="space-y-3" id="contrasts-narrative-box">
               {contrasts.map((text, idx) => (
-                <div key={idx} className="flex gap-2.5 items-start text-xs text-stone-300 leading-relaxed font-sans" id={`contrast-text-line-${idx}`}>
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0 mt-2" />
+                <div key={idx} className="flex gap-2.5 items-start text-xs text-sky-100/90 leading-relaxed font-sans" id={`contrast-text-line-${idx}`}>
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#22D3EE] shrink-0 mt-2" />
                   <p>{text}</p>
                 </div>
               ))}
             </div>
 
             {/* General integration conclusion */}
-            <div className="border-t border-stone-850 pt-4 mt-2" id="comparer-general-conclusion-box">
-              <span className="text-[9px] font-mono text-stone-400 font-black block uppercase tracking-wider mb-1.5">
+            <div className="border-t border-white/[0.08] pt-4 mt-2" id="comparer-general-conclusion-box">
+              <span className="text-[9px] font-mono text-[#22D3EE] font-bold block uppercase tracking-wider mb-1.5">
                 {t.conclHeader}
               </span>
-              <p className="text-xs text-stone-400 leading-relaxed font-sans italic" id="conclusion-summary-text">
+              <p className="text-xs text-sky-100/90 leading-relaxed font-serif italic" id="conclusion-summary-text">
                 {t.generalContrast}
               </p>
             </div>

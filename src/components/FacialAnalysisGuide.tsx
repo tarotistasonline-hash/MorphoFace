@@ -137,33 +137,33 @@ export default function FacialAnalysisGuide() {
   const gt = guideTranslations[language] || guideTranslations["es"];
 
   return (
-    <div className="bg-stone-90 w-full border border-stone-800 rounded-2xl bg-stone-950/40 backdrop-blur-md p-6 md:p-8" id="facial-analysis-guide-container">
-      <div className="flex items-center gap-3 mb-6">
-        <div className="p-2.5 bg-amber-500/10 border border-amber-500/20 text-amber-400 rounded-xl">
+    <div className="w-full border-2 border-sky-400/60 rounded-2xl bg-[#0B1120]/90 backdrop-blur-md p-6 md:p-8 shadow-[0_0_28px_-8px_rgba(56,189,248,0.25)]" id="facial-analysis-guide-container">
+      <div className="flex items-center gap-3.5 mb-6">
+        <div className="p-2.5 bg-[#22D3EE]/10 border border-[#22D3EE]/25 text-[#22D3EE] rounded-xl">
           <BookOpen className="w-5 h-5" id="guide-book-icon" />
         </div>
         <div>
-          <h3 className="text-xl font-bold text-stone-100 font-sans tracking-tight" id="guide-title">
+          <h3 className="text-2xl font-semibold text-cyan-50 font-serif tracking-tight" id="guide-title">
             {gt.title}
           </h3>
-          <p className="text-xs text-stone-400 font-mono select-none" id="guide-subtitle">
+          <p className="text-[10px] text-[#22D3EE]/80 font-mono uppercase tracking-[0.16em] select-none" id="guide-subtitle">
             {gt.subtitle}
           </p>
         </div>
       </div>
 
-      <p className="text-sm text-stone-300 leading-relaxed mb-6" id="guide-intro">
+      <p className="text-sm text-sky-100/90 leading-relaxed mb-6 font-sans" id="guide-intro">
         {gt.intro}
       </p>
 
       {/* Tabs navigation */}
-      <div className="flex border-b border-stone-800 gap-2 mb-6 overflow-x-auto pb-1" id="guide-tabs">
+      <div className="flex border-b border-white/[0.08] gap-2 mb-6 overflow-x-auto pb-1" id="guide-tabs">
         <button
           onClick={() => setActiveTab("law")}
-          className={`px-4 py-2 text-xs font-mono rounded-t-lg border-b-2 transition-all duration-300 whitespace-nowrap ${
+          className={`px-4 py-2 text-xs font-mono rounded-t-lg border-b-2 transition-all duration-300 whitespace-nowrap cursor-pointer ${
             activeTab === "law"
-              ? "border-amber-400 text-amber-300 bg-stone-900/50 font-bold"
-              : "border-transparent text-stone-400 hover:text-stone-200"
+              ? "border-[#22D3EE] text-[#67E8F9] bg-[#22D3EE]/10 font-bold"
+              : "border-transparent text-sky-200/75 hover:text-sky-50"
           }`}
           id="tab-law-trigger"
         >
@@ -171,10 +171,10 @@ export default function FacialAnalysisGuide() {
         </button>
         <button
           onClick={() => setActiveTab("zones")}
-          className={`px-4 py-2 text-xs font-mono rounded-t-lg border-b-2 transition-all duration-300 whitespace-nowrap ${
+          className={`px-4 py-2 text-xs font-mono rounded-t-lg border-b-2 transition-all duration-300 whitespace-nowrap cursor-pointer ${
             activeTab === "zones"
-              ? "border-amber-400 text-amber-300 bg-stone-900/50 font-bold"
-              : "border-transparent text-stone-400 hover:text-stone-200"
+              ? "border-[#22D3EE] text-[#67E8F9] bg-[#22D3EE]/10 font-bold"
+              : "border-transparent text-sky-200/75 hover:text-sky-50"
           }`}
           id="tab-zones-trigger"
         >
@@ -182,10 +182,10 @@ export default function FacialAnalysisGuide() {
         </button>
         <button
           onClick={() => setActiveTab("receivers")}
-          className={`px-4 py-2 text-xs font-mono rounded-t-lg border-b-2 transition-all duration-300 whitespace-nowrap ${
+          className={`px-4 py-2 text-xs font-mono rounded-t-lg border-b-2 transition-all duration-300 whitespace-nowrap cursor-pointer ${
             activeTab === "receivers"
-              ? "border-amber-400 text-amber-300 bg-stone-900/50 font-bold"
-              : "border-transparent text-stone-400 hover:text-stone-200"
+              ? "border-[#22D3EE] text-[#67E8F9] bg-[#22D3EE]/10 font-bold"
+              : "border-transparent text-sky-200/75 hover:text-sky-50"
           }`}
           id="tab-receivers-trigger"
         >
@@ -207,31 +207,31 @@ export default function FacialAnalysisGuide() {
               id="law-tab-content"
             >
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="bg-stone-900/40 p-4 border border-stone-850 rounded-xl space-y-2">
-                  <span className="inline-block text-[10px] font-mono text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-500/20">
+                <div className="bg-[#070B14]/70 p-5 border-2 border-teal-400/55 rounded-xl space-y-2.5">
+                  <span className="inline-block text-[10px] font-mono text-teal-300 bg-teal-500/10 px-2.5 py-0.5 rounded-md border border-teal-400/45 tracking-wider">
                     {gt.law_dilated_tag}
                   </span>
-                  <h4 className="text-sm font-semibold text-stone-100">{gt.law_dilated_title}</h4>
-                  <p className="text-xs text-stone-300 leading-relaxed">
+                  <h4 className="text-base font-semibold text-white font-serif">{gt.law_dilated_title}</h4>
+                  <p className="text-xs text-sky-100/90 leading-relaxed font-sans">
                     {gt.law_dilated_desc}
                   </p>
                 </div>
 
-                <div className="bg-stone-900/40 p-4 border border-stone-850 rounded-xl space-y-2">
-                  <span className="inline-block text-[10px] font-mono text-cyan-400 bg-cyan-500/10 px-2.5 py-0.5 rounded-full border border-cyan-500/20">
+                <div className="bg-[#070B14]/70 p-5 border-2 border-sky-400/55 rounded-xl space-y-2.5">
+                  <span className="inline-block text-[10px] font-mono text-sky-300 bg-sky-500/10 px-2.5 py-0.5 rounded-md border border-sky-400/45 tracking-wider">
                     {gt.law_retracted_tag}
                   </span>
-                  <h4 className="text-sm font-semibold text-stone-100">{gt.law_retracted_title}</h4>
-                  <p className="text-xs text-stone-300 leading-relaxed">
+                  <h4 className="text-base font-semibold text-white font-serif">{gt.law_retracted_title}</h4>
+                  <p className="text-xs text-sky-100/90 leading-relaxed font-sans">
                     {gt.law_retracted_desc}
                   </p>
                 </div>
               </div>
 
-              <div className="flex gap-2.5 bg-amber-955/20 p-3.5 border border-amber-900/30 rounded-xl text-stone-300">
-                <Sparkles className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" id="guide-sparkles-icon" />
-                <p className="text-xs leading-normal">
-                  <strong>{gt.law_rule_title}:</strong> {gt.law_rule_desc}
+              <div className="flex gap-2.5 bg-[#22D3EE]/[0.07] p-3.5 border border-[#22D3EE]/50 rounded-xl text-sky-50">
+                <Sparkles className="w-4 h-4 text-[#22D3EE] shrink-0 mt-0.5" id="guide-sparkles-icon" />
+                <p className="text-xs leading-normal font-sans">
+                  <strong className="text-[#67E8F9]">{gt.law_rule_title}:</strong> {gt.law_rule_desc}
                 </p>
               </div>
             </motion.div>
@@ -247,37 +247,37 @@ export default function FacialAnalysisGuide() {
               className="space-y-4"
               id="zones-tab-content"
             >
-              <p className="text-xs text-stone-400" id="zones-intro-txt">
+              <p className="text-xs text-sky-200/75 font-sans" id="zones-intro-txt">
                 {gt.zones_intro}
               </p>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="bg-stone-900/30 border border-stone-850 p-4 rounded-xl space-y-2.5">
+                <div className="bg-[#070B14]/70 border-2 border-sky-400/55 p-4 rounded-xl space-y-2.5">
                   <div className="flex items-center gap-2">
-                    <Brain className="w-4 h-4 text-purple-400" />
-                    <h5 className="text-xs font-mono text-purple-300 font-bold">{gt.zone_sup_title}</h5>
+                    <Brain className="w-4 h-4 text-sky-400" />
+                    <h5 className="text-xs font-mono text-sky-300 font-bold">{gt.zone_sup_title}</h5>
                   </div>
-                  <p className="text-xs text-stone-300 leading-relaxed">
+                  <p className="text-xs text-sky-100/90 leading-relaxed font-sans">
                     {gt.zone_sup_desc}
                   </p>
                 </div>
 
-                <div className="bg-stone-900/30 border border-stone-850 p-4 rounded-xl space-y-2.5">
+                <div className="bg-[#070B14]/70 border-2 border-rose-400/55 p-4 rounded-xl space-y-2.5">
                   <div className="flex items-center gap-2">
                     <Heart className="w-4 h-4 text-rose-400" />
                     <h5 className="text-xs font-mono text-rose-300 font-bold">{gt.zone_mid_title}</h5>
                   </div>
-                  <p className="text-xs text-stone-300 leading-relaxed">
+                  <p className="text-xs text-sky-100/90 leading-relaxed font-sans">
                     {gt.zone_mid_desc}
                   </p>
                 </div>
 
-                <div className="bg-stone-900/30 border border-stone-850 p-4 rounded-xl space-y-2.5">
+                <div className="bg-[#070B14]/70 border-2 border-orange-400/55 p-4 rounded-xl space-y-2.5">
                   <div className="flex items-center gap-2">
-                    <Zap className="w-4 h-4 text-orange-400" />
+                    <Zap className="w-4 h-4 text-orange-300" />
                     <h5 className="text-xs font-mono text-orange-300 font-bold">{gt.zone_inf_title}</h5>
                   </div>
-                  <p className="text-xs text-stone-300 leading-relaxed">
+                  <p className="text-xs text-sky-100/90 leading-relaxed font-sans">
                     {gt.zone_inf_desc}
                   </p>
                 </div>
@@ -295,21 +295,21 @@ export default function FacialAnalysisGuide() {
               className="space-y-4"
               id="receivers-tab-content"
             >
-              <p className="text-xs text-stone-300 leading-relaxed" id="receivers-explanation">
+              <p className="text-xs text-sky-100/90 leading-relaxed font-sans" id="receivers-explanation">
                 {gt.receivers_intro}
               </p>
 
-              <div className="space-y-3" id="receivers-list">
-                <div className="flex gap-3 text-xs text-stone-300" id="receiver-eyes-item">
-                  <span className="font-mono text-amber-400 w-28 shrink-0 font-bold">{gt.receiver_eyes_label}</span>
+              <div className="space-y-3 bg-[#070B14]/55 border border-teal-400/45 rounded-xl p-4" id="receivers-list">
+                <div className="flex flex-col sm:flex-row gap-1 sm:gap-3 text-xs text-sky-100/90 font-sans" id="receiver-eyes-item">
+                  <span className="font-mono text-[#22D3EE] w-32 shrink-0 font-bold">{gt.receiver_eyes_label}</span>
                   <span>{gt.receiver_eyes_desc}</span>
                 </div>
-                <div className="flex gap-3 text-xs text-stone-300" id="receiver-nose-item">
-                  <span className="font-mono text-amber-400 w-28 shrink-0 font-bold">{gt.receiver_nose_label}</span>
+                <div className="flex flex-col sm:flex-row gap-1 sm:gap-3 text-xs text-sky-100/90 font-sans border-t border-teal-400/20 pt-2.5" id="receiver-nose-item">
+                  <span className="font-mono text-teal-300 w-32 shrink-0 font-bold">{gt.receiver_nose_label}</span>
                   <span>{gt.receiver_nose_desc}</span>
                 </div>
-                <div className="flex gap-3 text-xs text-stone-300" id="receiver-mouth-item">
-                  <span className="font-mono text-amber-400 w-28 shrink-0 font-bold">{gt.receiver_mouth_label}</span>
+                <div className="flex flex-col sm:flex-row gap-1 sm:gap-3 text-xs text-sky-100/90 font-sans border-t border-teal-400/20 pt-2.5" id="receiver-mouth-item">
+                  <span className="font-mono text-rose-300 w-32 shrink-0 font-bold">{gt.receiver_mouth_label}</span>
                   <span>{gt.receiver_mouth_desc}</span>
                 </div>
               </div>
@@ -318,8 +318,8 @@ export default function FacialAnalysisGuide() {
         </AnimatePresence>
       </div>
 
-      <div className="mt-6 pt-5 border-t border-stone-855 flex items-center gap-2 text-[11px] text-stone-400" id="disclaimer-block">
-        <Info className="w-3.5 h-3.5 text-stone-500 shrink-0" />
+      <div className="mt-6 pt-5 border-t border-white/[0.08] flex items-center gap-2 text-[11px] text-sky-200/75 font-sans" id="disclaimer-block">
+        <Info className="w-3.5 h-3.5 text-[#22D3EE]/70 shrink-0" />
         <span>{gt.disclaimer}</span>
       </div>
     </div>

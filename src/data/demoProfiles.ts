@@ -7,7 +7,7 @@ export const demoProfiles: Record<"es" | "en" | "fr", Profile[]> = {
       name: "Elena (La Intuición Receptiva)",
       description: "Rostro ovalado con zona cerebral dominante, ojos claros y abiertos, y proporciones de gran armonía.",
       gender: "female",
-      imagePlaceholder: "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=400&h=400",
+      imagePlaceholder: "/src/assets/images/archetype_elena_1795693466021.jpg",
       mockResult: {
         faceShape: "Ovalado",
         overallType: "Dilatado (Abierto/Receptivo)",
@@ -72,7 +72,7 @@ export const demoProfiles: Record<"es" | "en" | "fr", Profile[]> = {
       name: "Marcus (El Ejecutivo Firme)",
       description: "Mandíbula ancha y cuadrada, arcos óseos marcados y facciones concentradas y protectoras.",
       gender: "male",
-      imagePlaceholder: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=400&h=400",
+      imagePlaceholder: "/src/assets/images/archetype_marcus_1795693467093.jpg",
       mockResult: {
         faceShape: "Cuadrado",
         overallType: "Concentrado-Tónico (Activo/Selectivo)",
@@ -137,7 +137,7 @@ export const demoProfiles: Record<"es" | "en" | "fr", Profile[]> = {
       name: "Yuki (El Catalizador Visionario)",
       description: "Rostro de triángulo invertido (corazón), gran amplitud temporal y receptores estrechos y analíticos.",
       gender: "other",
-      imagePlaceholder: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=400&h=400",
+      imagePlaceholder: "/src/assets/images/archetype_clara_1795693466812.jpg",
       mockResult: {
         faceShape: "Trígono (Corazón)",
         overallType: "Concentrado-Sensible (Retraído/Reflexivo)",
@@ -202,7 +202,7 @@ export const demoProfiles: Record<"es" | "en" | "fr", Profile[]> = {
       name: "Carlos (El Constructor Dinámico)",
       description: "Rostro trapezoidal muy enraizado en su base, mejillas amplias con pómulos firmes y mirada de gran cercanía.",
       gender: "male",
-      imagePlaceholder: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&q=80&w=400&h=400",
+      imagePlaceholder: "/src/assets/images/archetype_julian_1795693467396.jpg",
       mockResult: {
         faceShape: "Trapezoide / Pera",
         overallType: "Dilatado-Tónico (Activo/Expansivo)",
@@ -269,7 +269,7 @@ export const demoProfiles: Record<"es" | "en" | "fr", Profile[]> = {
       name: "Elena (Receptive Intuitive)",
       description: "Oval face structure with dominant cerebral zone, bright, open eyes and harmonious proportions.",
       gender: "female",
-      imagePlaceholder: "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=400&h=400",
+      imagePlaceholder: "/src/assets/images/archetype_elena_1795693466021.jpg",
       mockResult: {
         faceShape: "Oval",
         overallType: "Dilated (Open & Receptive)",
@@ -334,7 +334,7 @@ export const demoProfiles: Record<"es" | "en" | "fr", Profile[]> = {
       name: "Marcus (The Firm Executive)",
       description: "Broad, square jawline, strong bony structure, and highly protected, selective features.",
       gender: "male",
-      imagePlaceholder: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=400&h=400",
+      imagePlaceholder: "/src/assets/images/archetype_marcus_1795693467093.jpg",
       mockResult: {
         faceShape: "Square",
         overallType: "Concentrated-Tonic (Active & Selective)",
@@ -399,7 +399,7 @@ export const demoProfiles: Record<"es" | "en" | "fr", Profile[]> = {
       name: "Yuki (The Visionary Catalyst)",
       description: "Inverted triangular face shape, broad temporal width, and deep analytical, focused receptors.",
       gender: "other",
-      imagePlaceholder: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=400&h=400",
+      imagePlaceholder: "/src/assets/images/archetype_clara_1795693466812.jpg",
       mockResult: {
         faceShape: "Triangle (Heart)",
         overallType: "Concentrated-Sensitive (Reflective/Retracted)",
@@ -464,7 +464,7 @@ export const demoProfiles: Record<"es" | "en" | "fr", Profile[]> = {
       name: "Carlos (The Dynamic Builder)",
       description: "Trapezoidal outline firmly rooted at its base, wide cheeks, firm bones, and warm, close gaze.",
       gender: "male",
-      imagePlaceholder: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&q=80&w=400&h=400",
+      imagePlaceholder: "/src/assets/images/archetype_julian_1795693467396.jpg",
       mockResult: {
         faceShape: "Trapezoid / Pear",
         overallType: "Dilated-Tonic (Active & Open)",
@@ -531,7 +531,7 @@ export const demoProfiles: Record<"es" | "en" | "fr", Profile[]> = {
       name: "Elena (L'Intuition Réceptive)",
       description: "Visage ovalisé avec zone cérébrale dominante, yeux clairs et ouverts, et proportions d'une grande harmonie.",
       gender: "female",
-      imagePlaceholder: "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&q=80&w=400&h=400",
+      imagePlaceholder: "/src/assets/images/archetype_elena_1795693466021.jpg",
       mockResult: {
         faceShape: "Ovale",
         overallType: "Dilaté (Ouvert/Réceptif)",
@@ -596,7 +596,7 @@ export const demoProfiles: Record<"es" | "en" | "fr", Profile[]> = {
       name: "Marcus (Le Cadre Ferme)",
       description: "Mâchoire large et carrée, structure osseuse vigoureuse et récepteurs concentrés et protecteurs.",
       gender: "male",
-      imagePlaceholder: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=400&h=400",
+      imagePlaceholder: "/src/assets/images/archetype_marcus_1795693467093.jpg",
       mockResult: {
         faceShape: "Carré",
         overallType: "Concentré-Tonique (Actif/Sélectif)",
@@ -661,7 +661,7 @@ export const demoProfiles: Record<"es" | "en" | "fr", Profile[]> = {
       name: "Yuki (Le Catalyseur Visionnaire)",
       description: "Visage en triangle inversé (cœur), grande largeur temporale et récepteurs fins et analytiques.",
       gender: "other",
-      imagePlaceholder: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=400&h=400",
+      imagePlaceholder: "/src/assets/images/archetype_clara_1795693466812.jpg",
       mockResult: {
         faceShape: "Triangle (Cœur)",
         overallType: "Concentré-Sensible (Retiré/Réfléchi)",
@@ -726,7 +726,7 @@ export const demoProfiles: Record<"es" | "en" | "fr", Profile[]> = {
       name: "Carlos (Le Bâtisseur Dynamique)",
       description: "Visage trapézoïdal bien enraciné, joues pleines avec pommettes fermes et regard réconfortant.",
       gender: "male",
-      imagePlaceholder: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&q=80&w=400&h=400",
+      imagePlaceholder: "/src/assets/images/archetype_julian_1795693467396.jpg",
       mockResult: {
         faceShape: "Trapèze / Poire",
         overallType: "Dilaté-Tonique (Actif/Expansif)",

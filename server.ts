@@ -719,6 +719,186 @@ app.get("/scan/:id", (req, res) => {
   }
 });
 
+// --- Real Shares Counter with Creator Exclusion ---
+const SHARES_FILE = path.join(process.cwd(), "shares-count.json");
+
+function getSharesData(): { count: number; creatorActionsCount: number } {
+  try {
+    if (fs.existsSync(SHARES_FILE)) {
+      const data = fs.readFileSync(SHARES_FILE, "utf-8");
+      const parsed = JSON.parse(data);
+      return {
+        count: typeof parsed.count === "number" ? parsed.count : 0,
+        creatorActionsCount: typeof parsed.creatorActionsCount === "number" ? parsed.creatorActionsCount : 0
+      };
+    } else {
+      const initial = { count: 0, creatorActionsCount: 0 };
+      fs.writeFileSync(SHARES_FILE, JSON.stringify(initial, null, 2), "utf-8");
+      return initial;
+    }
+  } catch (err) {
+    console.error("[Shares] Failed to read shares file:", err);
+  }
+  return { count: 0, creatorActionsCount: 0 };
+}
+
+function saveSharesData(data: { count: number; creatorActionsCount: number }) {
+  try {
+    fs.writeFileSync(SHARES_FILE, JSON.stringify(data, null, 2), "utf-8");
+  } catch (err) {
+    console.error("[Shares] Failed to write shares file:", err);
+  }
+}
+
+app.get("/api/shares", (req, res) => {
+  const data = getSharesData();
+  return res.json({ success: true, count: data.count, creatorActionsCount: data.creatorActionsCount });
+});
+
+app.post("/api/shares/increment", (req, res) => {
+  try {
+    const { isCreator } = req.body;
+    const data = getSharesData();
+    if (isCreator) {
+      data.creatorActionsCount += 1;
+      saveSharesData(data);
+      return res.json({ success: true, count: data.count, creatorActionsCount: data.creatorActionsCount, excluded: true });
+    } else {
+      data.count += 1;
+      saveSharesData(data);
+      return res.json({ success: true, count: data.count, creatorActionsCount: data.creatorActionsCount, excluded: false });
+    }
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// --- Real Visitor Counter with Creator Exclusion ---
+const VISITS_FILE = path.join(process.cwd(), "visits-count.json");
+const recordedVisitSessions = new Set<string>();
+const countedPublicSessions = new Set<string>();
+
+function getVisitsData(): { count: number; creatorVisitsCount: number } {
+  try {
+    if (fs.existsSync(VISITS_FILE)) {
+      const data = fs.readFileSync(VISITS_FILE, "utf-8");
+      const parsed = JSON.parse(data);
+      return {
+        count: typeof parsed.count === "number" && parsed.count >= 0 ? parsed.count : 0,
+        creatorVisitsCount: typeof parsed.creatorVisitsCount === "number" && parsed.creatorVisitsCount >= 0 ? parsed.creatorVisitsCount : 0
+      };
+    } else {
+      const initial = { count: 0, creatorVisitsCount: 0 };
+      fs.writeFileSync(VISITS_FILE, JSON.stringify(initial, null, 2), "utf-8");
+      return initial;
+    }
+  } catch (err) {
+    console.error("[Visits] Failed to read visits file:", err);
+  }
+  return { count: 0, creatorVisitsCount: 0 };
+}
+
+function saveVisitsData(data: { count: number; creatorVisitsCount: number }) {
+  try {
+    fs.writeFileSync(VISITS_FILE, JSON.stringify(data, null, 2), "utf-8");
+  } catch (err) {
+    console.error("[Visits] Failed to write visits file:", err);
+  }
+}
+
+app.get("/api/visits", (req, res) => {
+  const data = getVisitsData();
+  return res.json({
+    success: true,
+    count: data.count,
+    creatorVisitsCount: data.creatorVisitsCount
+  });
+});
+
+app.post("/api/visits/record", (req, res) => {
+  try {
+    const { isCreator, sessionId } = req.body || {};
+    const originOrReferer = String(req.headers.origin || req.headers.referer || "");
+    const isDevEnvironment = originOrReferer.includes("ais-dev-");
+    const excludedAsCreator = Boolean(isCreator) || isDevEnvironment;
+
+    const data = getVisitsData();
+
+    if (typeof sessionId === "string" && sessionId.length > 0) {
+      if (recordedVisitSessions.has(sessionId)) {
+        return res.json({
+          success: true,
+          count: data.count,
+          creatorVisitsCount: data.creatorVisitsCount,
+          excluded: excludedAsCreator,
+          deduplicated: true
+        });
+      }
+      if (recordedVisitSessions.size > 5000) {
+        recordedVisitSessions.clear();
+      }
+      recordedVisitSessions.add(sessionId);
+    }
+
+    if (excludedAsCreator) {
+      data.creatorVisitsCount += 1;
+      saveVisitsData(data);
+      return res.json({
+        success: true,
+        count: data.count,
+        creatorVisitsCount: data.creatorVisitsCount,
+        excluded: true
+      });
+    } else {
+      data.count += 1;
+      if (typeof sessionId === "string" && sessionId.length > 0) {
+        if (countedPublicSessions.size > 5000) {
+          countedPublicSessions.clear();
+        }
+        countedPublicSessions.add(sessionId);
+      }
+      saveVisitsData(data);
+      return res.json({
+        success: true,
+        count: data.count,
+        creatorVisitsCount: data.creatorVisitsCount,
+        excluded: false
+      });
+    }
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post("/api/visits/exclude-session", (req, res) => {
+  try {
+    const { sessionId } = req.body || {};
+    const data = getVisitsData();
+
+    if (typeof sessionId === "string" && countedPublicSessions.has(sessionId)) {
+      countedPublicSessions.delete(sessionId);
+      data.count = Math.max(0, data.count - 1);
+      data.creatorVisitsCount += 1;
+      saveVisitsData(data);
+      return res.json({
+        success: true,
+        count: data.count,
+        creatorVisitsCount: data.creatorVisitsCount,
+        adjusted: true
+      });
+    }
+
+    return res.json({
+      success: true,
+      count: data.count,
+      creatorVisitsCount: data.creatorVisitsCount,
+      adjusted: false
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // GET endpoints for Google AdSense / AdMob verification files
 app.get("/ads.txt", (req, res) => {
   res.type("text/plain");
