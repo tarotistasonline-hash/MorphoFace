@@ -1,0 +1,155 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isCreatorAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'tarotistasonline@gmail.com';
+    }
+
+    // --- Validation Blueprint: StatsCounters ---
+    function isValidStatsCounters(data) {
+      return data.keys().hasAll(['visitorCount', 'creatorVisitsCount', 'sharesCount', 'creatorActionsCount', 'updatedAt'])
+        && data.keys().hasOnly(['visitorCount', 'creatorVisitsCount', 'sharesCount', 'creatorActionsCount', 'updatedAt'])
+        && data.visitorCount is int && data.visitorCount >= 0
+        && data.creatorVisitsCount is int && data.creatorVisitsCount >= 0
+        && data.sharesCount is int && data.sharesCount >= 0
+        && data.creatorActionsCount is int && data.creatorActionsCount >= 0
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidStatsCountersCreate(data) {
+      return isValidStatsCounters(data)
+        && data.visitorCount <= 1
+        && data.creatorVisitsCount <= 1
+        && data.sharesCount <= 1
+        && data.creatorActionsCount <= 1
+        && (data.visitorCount + data.creatorVisitsCount + data.sharesCount + data.creatorActionsCount) <= 1;
+    }
+
+    function isPublicVisitAction(inc, ext) {
+      return inc.diff(ext).affectedKeys().hasOnly(['visitorCount', 'updatedAt'])
+        && inc.visitorCount == ext.visitorCount + 1
+        && inc.creatorVisitsCount == ext.creatorVisitsCount
+        && inc.sharesCount == ext.sharesCount
+        && inc.creatorActionsCount == ext.creatorActionsCount;
+    }
+
+    function isCreatorVisitAction(inc, ext) {
+      return inc.diff(ext).affectedKeys().hasOnly(['creatorVisitsCount', 'updatedAt'])
+        && inc.creatorVisitsCount == ext.creatorVisitsCount + 1
+        && inc.visitorCount == ext.visitorCount
+        && inc.sharesCount == ext.sharesCount
+        && inc.creatorActionsCount == ext.creatorActionsCount;
+    }
+
+    function isPublicShareAction(inc, ext) {
+      return inc.diff(ext).affectedKeys().hasOnly(['sharesCount', 'updatedAt'])
+        && inc.sharesCount == ext.sharesCount + 1
+        && inc.visitorCount == ext.visitorCount
+        && inc.creatorVisitsCount == ext.creatorVisitsCount
+        && inc.creatorActionsCount == ext.creatorActionsCount;
+    }
+
+    function isCreatorShareAction(inc, ext) {
+      return inc.diff(ext).affectedKeys().hasOnly(['creatorActionsCount', 'updatedAt'])
+        && inc.creatorActionsCount == ext.creatorActionsCount + 1
+        && inc.visitorCount == ext.visitorCount
+        && inc.creatorVisitsCount == ext.creatorVisitsCount
+        && inc.sharesCount == ext.sharesCount;
+    }
+
+    function isExcludeSessionAction(inc, ext) {
+      return inc.diff(ext).affectedKeys().hasOnly(['visitorCount', 'creatorVisitsCount', 'updatedAt'])
+        && ext.visitorCount >= 1
+        && inc.visitorCount == ext.visitorCount - 1
+        && inc.creatorVisitsCount == ext.creatorVisitsCount + 1
+        && inc.sharesCount == ext.sharesCount
+        && inc.creatorActionsCount == ext.creatorActionsCount;
+    }
+
+    // --- Validation Blueprint: VisitSession ---
+    function isValidVisitSession(data) {
+      return data.keys().hasAll(['isCreator', 'createdAt'])
+        && data.keys().hasOnly(['isCreator', 'createdAt'])
+        && data.isCreator is bool
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection: /stats/{statId} ---
+    match /stats/{statId} {
+      allow get: if isValidId(statId) && statId == 'counters';
+      allow list: if false;
+      allow create: if isValidId(statId)
+        && statId == 'counters'
+        && isValidStatsCountersCreate(incoming())
+        && (
+          (incoming().creatorVisitsCount == 0 && incoming().creatorActionsCount == 0)
+          || isCreatorAdmin()
+        );
+      allow update: if isValidId(statId)
+        && statId == 'counters'
+        && isValidStatsCounters(incoming())
+        && (
+          isPublicVisitAction(incoming(), existing()) ||
+          isPublicShareAction(incoming(), existing()) ||
+          (isCreatorAdmin() && (
+            isCreatorVisitAction(incoming(), existing()) ||
+            isCreatorShareAction(incoming(), existing()) ||
+            isExcludeSessionAction(incoming(), existing())
+          ))
+        );
+      allow delete: if false;
+    }
+
+    // --- Collection: /visit_sessions/{sessionId} ---
+    match /visit_sessions/{sessionId} {
+      allow get: if isValidId(sessionId) && sessionId.size() >= 12;
+      allow list: if false;
+      allow create: if isValidId(sessionId)
+        && sessionId.size() >= 12
+        && isValidVisitSession(incoming())
+        && incoming().createdAt == request.time
+        && (incoming().isCreator == false || isCreatorAdmin())
+        && !exists(/databases/$(database)/documents/visit_sessions/$(sessionId))
+        && existsAfter(/databases/$(database)/documents/stats/counters)
+        && getAfter(/databases/$(database)/documents/stats/counters).data.updatedAt == request.time;
+      allow update: if isCreatorAdmin()
+        && isValidId(sessionId)
+        && sessionId.size() >= 12
+        && isValidVisitSession(incoming())
+        && incoming().createdAt == existing().createdAt
+        && existing().isCreator == false
+        && incoming().isCreator == true
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isCreator'])
+        && existsAfter(/databases/$(database)/documents/stats/counters)
+        && getAfter(/databases/$(database)/documents/stats/counters).data.updatedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}

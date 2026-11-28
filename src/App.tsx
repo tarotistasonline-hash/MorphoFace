@@ -46,6 +46,20 @@ import GuestbookComments from "./components/GuestbookComments";
 import { trackMixpanelEvent, useMixpanel } from "./components/MixpanelManager";
 import { demoProfiles } from "./data/demoProfiles";
 import heroMorphoImg from "./assets/images/hero_morpho_face_1795693465689.jpg";
+import type { User as FirebaseUser } from "firebase/auth";
+import {
+  CREATOR_ADMIN_EMAIL,
+  isVerifiedCreatorUser,
+  signInAsCreator,
+  signOutCreator,
+  subscribeToCreatorAuth,
+} from "./firebase";
+import {
+  excludeSessionInFirestore,
+  incrementShareInFirestore,
+  recordVisitInFirestore,
+  subscribeToCounters,
+} from "./services/countersService";
 
 const resizeImageData = (base64Str: string, maxDim: number): Promise<string> => {
   return new Promise((resolve) => {
@@ -571,11 +585,10 @@ export default function App() {
   const [scansList, setScansList] = useState<ScanOption[]>([]);
   const [showConfirmClear, setShowConfirmClear] = useState(false);
 
-  // Real Visitor Counter State (persisted on server, excluding creator)
+  // Real Visitor Counter State (persisted in Firestore, excluding creator)
   const [visitorCount, setVisitorCount] = useState<number>(0);
   const [creatorVisitsCount, setCreatorVisitsCount] = useState<number>(0);
   const [isVisitorPopoverOpen, setIsVisitorPopoverOpen] = useState(false);
-  const hasRecordedVisitRef = useRef(false);
 
   // Share States
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
@@ -614,40 +627,59 @@ export default function App() {
     return false;
   });
   const [creatorActionsCount, setCreatorActionsCount] = useState<number>(0);
+  const [creatorAuthUser, setCreatorAuthUser] = useState<FirebaseUser | null>(null);
+  const [creatorAuthError, setCreatorAuthError] = useState<string | null>(null);
+  const [isCreatorSigningIn, setIsCreatorSigningIn] = useState(false);
 
+  // Subscribe to creator Google Auth state
   useEffect(() => {
-    const controller = new AbortController();
-    let active = true;
-
-    const loadShares = async (attempt = 0) => {
-      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-      try {
-        const res = await fetch("/api/shares", { signal: controller.signal });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!active) return;
-        if (data && typeof data.count === "number") {
-          setSharesCount(data.count);
-        }
-        if (data && typeof data.creatorActionsCount === "number") {
-          setCreatorActionsCount(data.creatorActionsCount);
-        }
-      } catch (err: any) {
-        if (!active || err?.name === "AbortError") return;
-        if (attempt < 1) {
-          setTimeout(() => {
-            if (active) void loadShares(attempt + 1);
-          }, 1500);
-        }
-      }
-    };
-
-    void loadShares();
-    return () => {
-      active = false;
-      controller.abort();
-    };
+    const unsubscribe = subscribeToCreatorAuth((user) => {
+      setCreatorAuthUser(user);
+    });
+    return () => unsubscribe();
   }, []);
+
+  // Real-time Firestore subscription for visits & shares across all deployments
+  useEffect(() => {
+    const unsubscribe = subscribeToCounters((data) => {
+      setVisitorCount(data.visitorCount);
+      setCreatorVisitsCount(data.creatorVisitsCount);
+      setSharesCount(data.sharesCount);
+      setCreatorActionsCount(data.creatorActionsCount);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  const handleCreatorSignIn = async () => {
+    setCreatorAuthError(null);
+    setIsCreatorSigningIn(true);
+    try {
+      const result = await signInAsCreator();
+      if (!result.ok) {
+        if (result.error) setCreatorAuthError(result.error);
+        return;
+      }
+      setIsCreator(true);
+      try {
+        localStorage.setItem("morphoface_is_creator", "true");
+        const sessionId = sessionStorage.getItem("morphoface-visit-session-id");
+        if (sessionId) {
+          const updated = await excludeSessionInFirestore(sessionId);
+          if (updated) {
+            setVisitorCount(updated.visitorCount);
+            setCreatorVisitsCount(updated.creatorVisitsCount);
+          }
+        }
+      } catch (_) {}
+    } finally {
+      setIsCreatorSigningIn(false);
+    }
+  };
+
+  const handleCreatorSignOut = async () => {
+    setCreatorAuthError(null);
+    await signOutCreator();
+  };
 
   const toggleCreatorMode = () => {
     setIsCreator((prev) => {
@@ -658,19 +690,16 @@ export default function App() {
           if (next) {
             const sessionId = sessionStorage.getItem("morphoface-visit-session-id");
             if (sessionId) {
-              fetch("/api/visits/exclude-session", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ sessionId })
-              })
-                .then((res) => res.json())
+              void excludeSessionInFirestore(sessionId)
                 .then((data) => {
-                  if (data && data.success) {
-                    if (typeof data.count === "number") setVisitorCount(data.count);
-                    if (typeof data.creatorVisitsCount === "number") setCreatorVisitsCount(data.creatorVisitsCount);
+                  if (data) {
+                    setVisitorCount(data.visitorCount);
+                    setCreatorVisitsCount(data.creatorVisitsCount);
                   }
                 })
-                .catch(() => {});
+                .catch((err) => {
+                  console.error("Failed to exclude creator session:", err);
+                });
             }
           }
         } catch (_) {}
@@ -680,25 +709,15 @@ export default function App() {
   };
 
   const incrementSharesCount = () => {
-    fetch("/api/shares/increment", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isCreator })
-    })
-      .then((res) => res.json())
+    void incrementShareInFirestore(isCreator)
       .then((data) => {
-        if (data && data.success) {
-          if (typeof data.count === "number") {
-            setSharesCount(data.count);
-          }
-          if (typeof data.creatorActionsCount === "number") {
-            setCreatorActionsCount(data.creatorActionsCount);
-          }
+        if (data) {
+          setSharesCount(data.sharesCount);
+          setCreatorActionsCount(data.creatorActionsCount);
         }
       })
       .catch((err) => {
-        console.error("Failed to increment shares on server:", err);
-        setSharesCount((prev) => prev + 1);
+        console.error("Failed to increment shares in Firestore:", err);
       });
   };
   const [isCompareMode, setIsCompareMode] = useState(false);
@@ -724,90 +743,50 @@ export default function App() {
     }
   }, [scansList]);
 
-  // Record real visit once per session (excluding creator) and poll real count
+  // Record real visit once per session in Firestore (StrictMode-safe, excluding creator)
   useEffect(() => {
     if (typeof window === "undefined") return;
 
-    const controller = new AbortController();
     let active = true;
 
     try {
       sessionStorage.removeItem("morphoface-visitor-count-v1");
     } catch (_) {}
 
-    const fetchRealVisits = async (attempt = 0) => {
-      if (!active) return;
-      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      try {
-        const res = await fetch("/api/visits", { signal: controller.signal });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!active) return;
-        if (data && data.success) {
-          if (typeof data.count === "number") setVisitorCount(data.count);
-          if (typeof data.creatorVisitsCount === "number") setCreatorVisitsCount(data.creatorVisitsCount);
-        }
-      } catch (err: any) {
-        if (!active || err?.name === "AbortError") return;
-        if (attempt < 1) {
-          setTimeout(() => {
-            if (active) void fetchRealVisits(attempt + 1);
-          }, 1500);
-        }
-      }
-    };
-
-    if (!hasRecordedVisitRef.current) {
-      hasRecordedVisitRef.current = true;
-      let sessionId = "";
-      let alreadyRecorded = false;
-      try {
-        sessionId = sessionStorage.getItem("morphoface-visit-session-id") || "";
-        if (!sessionId) {
-          sessionId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-          sessionStorage.setItem("morphoface-visit-session-id", sessionId);
-        }
-        alreadyRecorded = sessionStorage.getItem("morphoface-visit-recorded") === "1";
-      } catch (_) {
+    let sessionId = "";
+    let alreadyRecorded = false;
+    try {
+      sessionId = sessionStorage.getItem("morphoface-visit-session-id") || "";
+      if (!sessionId) {
         sessionId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        sessionStorage.setItem("morphoface-visit-session-id", sessionId);
       }
-
-      if (!alreadyRecorded) {
-        fetch("/api/visits/record", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ isCreator, sessionId }),
-          signal: controller.signal
-        })
-          .then((res) => (res.ok ? res.json() : null))
-          .then((data) => {
-            if (!active || !data) return;
-            if (data.success) {
-              if (typeof data.count === "number") setVisitorCount(data.count);
-              if (typeof data.creatorVisitsCount === "number") setCreatorVisitsCount(data.creatorVisitsCount);
-              try {
-                sessionStorage.setItem("morphoface-visit-recorded", "1");
-              } catch (_) {}
-            }
-          })
-          .catch((err: any) => {
-            if (!active || err?.name === "AbortError") return;
-            void fetchRealVisits(0);
-          });
-      } else {
-        void fetchRealVisits(0);
-      }
+      alreadyRecorded = sessionStorage.getItem("morphoface-visit-recorded-v2") === "1";
+    } catch (_) {
+      sessionId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     }
 
-    const interval = setInterval(() => {
-      void fetchRealVisits(0);
-    }, 30000);
+    if (!alreadyRecorded) {
+      void recordVisitInFirestore(sessionId, isCreator)
+        .then((data) => {
+          if (!active) return;
+          if (data) {
+            setVisitorCount(data.visitorCount);
+            setCreatorVisitsCount(data.creatorVisitsCount);
+            setSharesCount(data.sharesCount);
+            setCreatorActionsCount(data.creatorActionsCount);
+          }
+          try {
+            sessionStorage.setItem("morphoface-visit-recorded-v2", "1");
+          } catch (_) {}
+        })
+        .catch((err) => {
+          console.error("Failed to record visit in Firestore:", err);
+        });
+    }
 
     return () => {
       active = false;
-      controller.abort();
-      clearInterval(interval);
     };
   }, []);
 
@@ -3709,6 +3688,43 @@ export default function App() {
                       : (language === "fr" ? "Inactif" : language === "en" ? "Inactive" : "Inactivo")}
                   </button>
                 </div>
+
+                {/* Protected Creator Auth Verification */}
+                <div className="pt-2 border-t border-cyan-400/20 space-y-1.5">
+                  {isVerifiedCreatorUser(creatorAuthUser) ? (
+                    <div className="flex items-center justify-between gap-2 text-[10px]">
+                      <span className="text-emerald-300 font-mono truncate">
+                        {language === "es" ? "Creador verificado" : language === "fr" ? "Créateur vérifié" : "Verified creator"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleCreatorSignOut()}
+                        className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-200/80 text-[10px] font-mono cursor-pointer shrink-0"
+                      >
+                        {language === "es" ? "Salir" : language === "fr" ? "Déconnexion" : "Sign out"}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isCreatorSigningIn}
+                      onClick={() => void handleCreatorSignIn()}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/50 text-[#67E8F9] text-[10px] font-mono font-semibold transition-all cursor-pointer disabled:opacity-60"
+                      title={CREATOR_ADMIN_EMAIL}
+                    >
+                      {isCreatorSigningIn
+                        ? (language === "es" ? "Verificando..." : language === "fr" ? "Vérification..." : "Verifying...")
+                        : (language === "es"
+                            ? "Verificar cuenta de creador (Google)"
+                            : language === "fr"
+                              ? "Vérifier compte créateur (Google)"
+                              : "Verify creator account (Google)")}
+                    </button>
+                  )}
+                  {creatorAuthError && (
+                    <p className="text-[10px] text-rose-300 leading-snug">{creatorAuthError}</p>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -3985,6 +4001,43 @@ export default function App() {
                       : (language === "fr" ? "Inactif" : language === "en" ? "Inactive" : "Inactivo")}
                   </button>
                 </div>
+
+                {isCreator && (
+                  <div className="flex items-center justify-between px-3.5 py-2 rounded-xl bg-slate-900/40 border border-cyan-400/25 text-[10px]">
+                    {isVerifiedCreatorUser(creatorAuthUser) ? (
+                      <>
+                        <span className="text-emerald-300 font-mono truncate">
+                          {language === "es" ? "Protección activa (Google verificado)" : language === "fr" ? "Protection active (Google vérifié)" : "Protected (Google verified)"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCreatorSignOut()}
+                          className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-200 font-mono cursor-pointer shrink-0"
+                        >
+                          {language === "es" ? "Salir" : language === "fr" ? "Déconnexion" : "Sign out"}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isCreatorSigningIn}
+                        onClick={() => void handleCreatorSignIn()}
+                        className="w-full py-1 text-center text-[#67E8F9] hover:text-cyan-200 font-mono font-semibold cursor-pointer disabled:opacity-60"
+                      >
+                        {isCreatorSigningIn
+                          ? (language === "es" ? "Verificando con Google..." : "Verifying with Google...")
+                          : (language === "es"
+                              ? "Verificar cuenta de creador con Google"
+                              : language === "fr"
+                                ? "Vérifier le compte créateur avec Google"
+                                : "Verify creator account with Google")}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {creatorAuthError && (
+                  <p className="text-[10px] text-rose-300 px-1">{creatorAuthError}</p>
+                )}
               </div>
             </motion.div>
           </motion.div>

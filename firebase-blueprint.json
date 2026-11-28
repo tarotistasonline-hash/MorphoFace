@@ -1,0 +1,73 @@
+{
+  "entities": {
+    "StatsCounters": {
+      "title": "StatsCounters",
+      "description": "Global real-time community counters for Morphoface visits and shares, separating public visitors from excluded creator activity.",
+      "type": "object",
+      "properties": {
+        "visitorCount": {
+          "type": "integer",
+          "description": "Total real non-creator visits across all deployments."
+        },
+        "creatorVisitsCount": {
+          "type": "integer",
+          "description": "Total creator visits excluded from the public counter."
+        },
+        "sharesCount": {
+          "type": "integer",
+          "description": "Total non-creator community share actions."
+        },
+        "creatorActionsCount": {
+          "type": "integer",
+          "description": "Total creator share actions excluded from the public counter."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest counter update."
+        }
+      },
+      "required": [
+        "visitorCount",
+        "creatorVisitsCount",
+        "sharesCount",
+        "creatorActionsCount",
+        "updatedAt"
+      ]
+    },
+    "VisitSession": {
+      "title": "VisitSession",
+      "description": "Deduplicated browser session marker used to ensure each session is counted once atomically with StatsCounters.",
+      "type": "object",
+      "properties": {
+        "isCreator": {
+          "type": "boolean",
+          "description": "Whether the session belongs to the creator and is excluded from public visitorCount."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the visit session was recorded."
+        }
+      },
+      "required": [
+        "isCreator",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/stats/{statId}": {
+      "schema": {
+        "$ref": "#/entities/StatsCounters"
+      },
+      "description": "Stores the singleton 'counters' document holding real-time visits and shares metrics."
+    },
+    "/visit_sessions/{sessionId}": {
+      "schema": {
+        "$ref": "#/entities/VisitSession"
+      },
+      "description": "Stores per-session visit markers keyed by safe session ID to prevent duplicate counting."
+    }
+  }
+}
