@@ -3734,13 +3734,12 @@ export default function App() {
             href="https://mpago.la/1LHyBwV"
             target="_blank"
             referrerPolicy="no-referrer"
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-rose-500/10 hover:bg-rose-500/15 border border-rose-400/55 hover:border-rose-300 rounded-full text-[10px] font-mono tracking-wider text-rose-300 shadow-md transition-all duration-300 group cursor-pointer"
+            className="inline-flex items-center justify-center px-5 py-1.5 bg-gradient-to-r from-rose-500/15 via-amber-500/10 to-cyan-500/15 hover:from-rose-500/25 hover:to-cyan-500/25 border border-rose-400/55 hover:border-rose-300 rounded-full text-base sm:text-lg font-artistic text-rose-200 hover:text-white shadow-md transition-all duration-300 cursor-pointer max-w-full text-center leading-snug"
             id="footer-donate-badge"
-            title={language === "es" ? "Colaboración voluntaria para el mantenimiento del sitio" : "Support site maintenance"}
+            title={language === "es" ? "Si me invitas con un cafecito, no me ofendo 🤭" : "Support site maintenance"}
           >
-            <Heart className="w-3.5 h-3.5 text-rose-400 fill-rose-400/25 group-hover:scale-110 transition-all duration-200" />
-            <span className="font-semibold uppercase">
-              {language === "es" ? "Colaboración Voluntaria" : language === "fr" ? "Soutenir" : "Support Site"}
+            <span className="font-semibold">
+              {language === "es" ? "si me invitas con un cafecito, no me ofendo 🤭" : language === "fr" ? "Soutenir" : "Support Site"}
             </span>
           </a>
         </div>
